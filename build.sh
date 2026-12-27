@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 B=build/mac; C=$B/root/Lente.component; VER=$(sed -n 's/.*LENTE_VERSION "\(.*\)"/\1/p' src/Version.h)
 rm -rf "$B"; mkdir -p "$C/Contents/MacOS" "$C/Contents/Resources" "$B/res"
 FLAGS="-std=c++17 -O2 -fobjc-arc -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -Wall"
-FW="-framework AudioToolbox -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework Cocoa"
+FW="-framework AudioToolbox -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework IOSurface -framework Cocoa"
 clang++ $FLAGS -bundle src/LenteAU.mm -o "$C/Contents/MacOS/Lente" $FW
 cp pkg/Info.plist "$C/Contents/Info.plist"; printf 'BNDL????' > "$C/Contents/PkgInfo"
 cat LICENSE <(echo) THIRD-PARTY-LICENSES.txt > "$C/Contents/Resources/Licenses.txt"

@@ -20,15 +20,27 @@ struct ViewHost {
 class View {
 public:
     static const int kWidth = 860, kHeight = 548;
-    static constexpr double kFrame = 1 / 20.; // seconds between animation steps
+    static constexpr double kFrame = 1 / 60.; // seconds between animation steps, at best
 
-    explicit View(ViewHost& h) : host_(h) { for (float& t : trace_) t = 0; for (float& s : shown_) s = -1e9f; }
+    explicit View(ViewHost& h, int fastest = 1) : host_(h), fastest_(fastest), slow_(fastest) { // fastest: 1 for 60 frames a second, 2 for 30
+        for (float& t : trace_) t = 0; for (float& s : shown_) s = -1e9f; }
 
     void resize(int pw, int ph) {
         const float s = std::min(float(pw) / kWidth, float(ph) / kHeight); back_.resize(pw, ph, s); front_.resize(pw, ph, s);
         paintBack(); all_ = true;
     }
     const Canvas& image() const { return front_; }
+    // The places that move all the time, in pixels: the line with its number, both reels and the level. Macs give each a small layer of its own.
+    static const int kNumMoving = 4;
+    IRect moving(int i) const { static const Rect at[kNumMoving] = {{260, 83, 340, 138}, {99, 135, 66, 66}, {695, 135, 66, 66}, {287, 237, 284, 12}}; return front_.pixels(at[i]); }
+
+    // The time to leave between two steps. The platform reports what drawing a frame cost; on a slow computer the window then runs
+    // at 30, 20 or 15 frames a second instead, so that it never takes more than about a tenth of a processor core.
+    double interval() const { return kFrame * slow_; }
+    void spent(double seconds) {
+        cost_ += (seconds - cost_) * .05; const double need = cost_ * 10 / kFrame; // in frames
+        if (need > slow_ && slow_ < 4) ++slow_; else if (slow_ > fastest_ && need < (slow_ - 1) * .7) --slow_;
+    }
 
     // Brings the picture up to date and lists what changed, in pixels. `dt` is the time since the last call.
     const std::vector<IRect>& tick(double dt) {
@@ -41,11 +53,13 @@ public:
         if (all_) { front_.copyFrom(back_, {0, 0, front_.w, front_.h}); }
         if (run) {
             static const float turns[] = {.12f, .2f, .32f, .5f}; angle_ += float(dt * 2 * kPi) * turns[int(host_.viewGet(P_SPEED))] * s.tapeSpeed; if (angle_ > 1e4f) angle_ = 0;
-            for (int i = 0; i + 1 < kTrace; ++i) trace_[i] = trace_[i + 1];
-            trace_[kTrace - 1] = std::max(-90.f, std::min(90.f, s.tapeSpeed < .999f ? (s.tapeSpeed - 1) * 90 : s.cents)); cents_ += (trace_[kTrace - 1] - cents_) * .35f;
+            for (scroll_ += dt * 20; scroll_ >= 1; scroll_ -= 1) { // 20 new points a second, and the line glides between them
+                std::copy(trace_ + 1, trace_ + kPoints, trace_); trace_[kPoints - 1] = std::max(-90.f, std::min(90.f, s.tapeSpeed < .999f ? (s.tapeSpeed - 1) * 90 : s.cents)); cents_ += (trace_[kPoints - 1] - cents_) * .35f;
+            }
         }
-        const int lit = lights(level_);
-        if (run || all_) { part({232, 80, 396, 145}, [&] { paintTrace(); }); part({100, 136, 64, 64}, [&] { paintHub(kLeftX, angle_); }); part({696, 136, 64, 64}, [&] { paintHub(kRightX, angle_ * 1.34f); }); }
+        const int lit = lights(level_), cents = int(std::lround(cents_)); textAge_ += dt;
+        if ((cents != text_ && textAge_ > .1) || all_) { text_ = cents; textAge_ = 0; part({340, 84, 180, 20}, [&] { paintCents(); }); }
+        if (run || all_) { paintTrace(); part({100, 136, 64, 64}, [&] { paintHub(kLeftX, angle_); }); part({696, 136, 64, 64}, [&] { paintHub(kRightX, angle_ * 1.34f); }); }
         if (lit != lit_ || all_) { lit_ = lit; part({288, 238, 282, 10}, [&] { paintLevel(); }); }
         for (int k = 0; k < kNumKnobs; ++k) { const float v = host_.viewGet(kKnobs[k].id); if (v != shown_[k] || all_) { shown_[k] = v; const float r = kKnobs[k].big ? 47.f : 29.f, x = kKnobs[k].x, y = kKnobs[k].y; part({x - r, y - r, 2 * r, r + (kKnobs[k].big ? 78.f : 55.f)}, [&] { paintKnob(kKnobs[k], v); }); } }
         const int preset = host_.viewPreset(), speed = int(host_.viewGet(P_SPEED)), stop = host_.viewGet(P_STOP) > .5f;
@@ -87,7 +101,7 @@ public:
 
 private:
     struct Knob { int id; float x, y; bool big; int color; };
-    static const int kNumKnobs = 12, kTrace = 113;
+    static const int kNumKnobs = 12, kSteps = 112, kPoints = kSteps + 4; // the trace is 112 steps of 3 points wide
     static constexpr float kLeftX = 132, kRightX = 728, kReelY = 168;
     static constexpr Knob kKnobs[kNumKnobs] = {
         {P_DRIVE, 94, 352, true, 0xff5a4b}, {P_WOW, 229, 352, true, 0x17b5a0}, {P_FLUTTER, 335, 352, true, 0x17b5a0}, {P_DRIFT, 441, 352, true, 0x17b5a0}, {P_WEAR, 596, 352, true, 0xf5a11c}, {P_MIX, 766, 352, true, 0x5f63ea},
@@ -157,11 +171,18 @@ private:
         for (int i = 0; i < 6; ++i) { const float t = a + float(i) * float(kPi) / 3, k = std::cos(t), s = std::sin(t); c.line(x + k * 14.5f, kReelY + s * 14.5f, x + k * 21, kReelY + s * 21, 5, rgb(0xeef1f9)); }
         for (int i = 0; i < 3; ++i) { const float t = a + .42f + float(i) * float(kPi) * 2 / 3; c.circle(x + std::cos(t) * 25.4f, kReelY + std::sin(t) * 25.4f, 2.4f, rgb(0xff5a4b)); }
     }
-    void paintTrace() {
-        float y[kTrace]; for (int i = 0; i < kTrace; ++i) { const float edge = std::min(1.f, std::min(float(i), float(kTrace - 1 - i)) / 10); y[i] = 162 - std::max(-56.f, std::min(56.f, trace_[i] * .8f)) * edge * edge * (3 - 2 * edge); }
-        front_.curve(262, 3, y, kTrace, 2.6f, rgb(0x73f3da), 5.2f, rgb(0x5ff0d4, .28f));
-        const long n = std::lround(cents_); front_.text(bold(), 15.5f, 430, 100, (n > 0 ? "+" : n < 0 ? "\u2212" : "") + std::to_string(std::labs(n)) + " cents", rgb(0xd9fff5));
+    float traceAt(float x) const { // a smooth curve through the points, which settles on the tape at both ends
+        const float u = std::max(0.f, std::min(float(kSteps), (x - 262) / 3)), at = u + float(scroll_), edge = std::min(1.f, std::min(u, kSteps - u) / 10); const int i = std::min(kSteps, int(at)); const float t = at - float(i), *p = trace_ + i;
+        const float v = ((1 - t) * (1 - t) * (1 - t) * p[0] + (3 * t * t * t - 6 * t * t + 4) * p[1] + (3 * t * (1 + t - t * t) + 1) * p[2] + t * t * t * p[3]) / 6 * .8f;
+        return 162 - v / std::sqrt(1 + v * v / 3600) * edge * edge * (3 - 2 * edge); // bends over gently towards the edges of the window
     }
+    void paintTrace() {
+        IRect r = front_.pixels({261, 105, 338, 115}); column_.resize(size_t(r.x1 - r.x0) + 2); float lo = 162, hi = 162;
+        for (size_t i = 0; i < column_.size(); ++i) { const float y = traceAt((float(r.x0) + float(i) - .5f) / front_.scale); column_[i] = y; lo = std::min(lo, y); hi = std::max(hi, y); }
+        lo -= 7.5f; hi += 7.5f; const Rect all{261, std::min(lo, traceTop_), 338, std::max(hi, traceEnd_) - std::min(lo, traceTop_)}; traceTop_ = lo; traceEnd_ = hi; // where the line is, and where it was
+        part(all, [&] { front_.ribbon(r, column_.data(), 2.6f, rgb(0x73f3da), 5.2f, rgb(0x5ff0d4, .28f)); });
+    }
+    void paintCents() { front_.text(bold(), 15.5f, 430, 100, (text_ > 0 ? "+" : text_ < 0 ? "\u2212" : "") + std::to_string(std::abs(text_)) + " cents", rgb(0xd9fff5)); }
     void paintLevel() { for (int i = 0; i < 28; ++i) front_.rounded({291 + float(i) * 9.9f, 241, 8, 4}, 2, i < lit_ ? i > 23 ? rgb(0xff8a70) : rgb(0x73f3da) : rgb(0x343a70)); }
     void paintKnob(const Knob& k, float v) {
         Canvas& c = front_; const float R = k.big ? 41.5f : 24.5f, w = k.big ? 4.6f : 3.6f, r = k.big ? 32.f : 17.f, a0 = float(kPi) * .75f, a = a0 + float(toNorm(k.id, v)) * float(kPi) * 1.5f, z = k.id == P_OUTPUT ? a0 + float(toNorm(k.id, 0)) * float(kPi) * 1.5f : a0;
@@ -185,9 +206,9 @@ private:
         for (int i = 0; i < kNumPresets; ++i) { const float y = 60 + 26.f * float(i); if (i == hover_ || i == preset_) c.rounded({r.x + 6, y + 1, r.w - 12, 24}, 8, i == hover_ ? rgb(0x2a2f63) : rgb(0xdfe5f4)); c.text(bold(), 13.5f, 401, y + 18, kPresets[i].name, i == hover_ ? rgb(0xffffff) : rgb(kInk)); }
     }
 
-    ViewHost& host_; Canvas back_, front_; std::vector<IRect> dirty_; bool all_ = true, menu_ = false, moving_ = false;
-    float shown_[kNumKnobs], trace_[kTrace], cents_ = 0, level_ = 0, angle_ = .3f; int lit_ = -1, preset_ = -2, speed_ = -1, stop_ = -1, hover_ = -1;
-    int drag_ = -1, lastY_ = 0; double at_ = 0, idle_ = 0; uint32_t blocks_ = 0;
+    ViewHost& host_; const int fastest_; int slow_; Canvas back_, front_; std::vector<IRect> dirty_; std::vector<float> column_; bool all_ = true, menu_ = false, moving_ = false;
+    float shown_[kNumKnobs], trace_[kPoints], traceTop_ = 162, traceEnd_ = 162, cents_ = 0, level_ = 0, angle_ = .3f; int lit_ = -1, preset_ = -2, speed_ = -1, stop_ = -1, hover_ = -1, text_ = 0;
+    int drag_ = -1, lastY_ = 0; double at_ = 0, idle_ = 0, scroll_ = 0, textAge_ = 0, cost_ = 0; uint32_t blocks_ = 0;
 };
 
 } // namespace lente

@@ -2,6 +2,8 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioUnit/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
+#import <IOSurface/IOSurfaceObjC.h>
+#import <QuartzCore/QuartzCore.h>
 #include <memory>
 #include <os/lock.h>
 #include "../ui/LenteView.h"
@@ -341,35 +343,81 @@ struct UnitHost final : ViewHost {
 };
 } // namespace
 
+// A small layer over one of the moving places. The graphics chip reads its picture straight from shared memory, so the window under it is left alone.
+@interface LentePane_2 : CALayer
+- (IRect)at;
+- (void)place:(IRect)at scale:(double)k;
+- (void)show:(const Canvas&)c;
+@end
+@implementation LentePane_2 { IOSurface* _pictures[3]; int _next; IRect _at; }
+- (id<CAAction>)actionForKey:(NSString*)key { return nil; } // no fades between frames
+- (IRect)at { return _at; }
+- (void)place:(IRect)at scale:(double)k {
+    _at = at; const int w = at.x1 - at.x0, h = at.y1 - at.y0; self.frame = CGRectMake(at.x0 / k, at.y0 / k, w / k, h / k); self.contentsScale = k; self.opaque = YES;
+    static CFPropertyListRef srgb = [] { CGColorSpaceRef c = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CFPropertyListRef p = CGColorSpaceCopyPropertyList(c); CGColorSpaceRelease(c); return p; }();
+    for (int i = 0; i < 3; ++i) {
+        _pictures[i] = [[IOSurface alloc] initWithProperties:@{ IOSurfacePropertyKeyWidth: @(w), IOSurfacePropertyKeyHeight: @(h), IOSurfacePropertyKeyBytesPerElement: @4, IOSurfacePropertyKeyPixelFormat: @(UInt32('BGRA')) }];
+        if (_pictures[i] && srgb) IOSurfaceSetValue((__bridge IOSurfaceRef)_pictures[i], CFSTR("IOSurfaceColorSpace"), srgb);
+    }
+}
+- (void)show:(const Canvas&)c {
+    for (int i = 0; i < 2 && _pictures[_next].inUse; ++i) _next = (_next + 1) % 3; // one that is not on the screen now
+    IOSurface* to = _pictures[_next]; _next = (_next + 1) % 3; if (!to || [to lockWithOptions:0 seed:nullptr] != kIOReturnSuccess) return;
+    for (int y = _at.y0; y < _at.y1; ++y) memcpy(static_cast<char*>(to.baseAddress) + (y - _at.y0) * to.bytesPerRow, &c.px[size_t(y) * size_t(c.w) + size_t(_at.x0)], size_t(_at.x1 - _at.x0) * 4);
+    [to unlockWithOptions:0 seed:nullptr]; self.contents = to;
+}
+@end
+
 @interface LenteView_2 : NSView
 - (instancetype)initWithUnit:(AudioUnit)unit;
 @end
-@implementation LenteView_2 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; }
+@implementation LenteView_2 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; id _link; LentePane_2* _panes[View::kNumMoving]; }
 - (instancetype)initWithUnit:(AudioUnit)unit {
     if (!(self = [super initWithFrame:NSMakeRect(0, 0, View::kWidth, View::kHeight)])) return nil;
-    _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host); return self;
+    _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host); self.wantsLayer = YES; self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay; return self;
 }
 - (NSSize)intrinsicContentSize { return NSMakeSize(View::kWidth, View::kHeight); }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)isOpaque { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
 - (BOOL)acceptsFirstResponder { return NO; } // Logic keeps the keyboard
-- (void)dealloc { [_timer invalidate]; }
+- (void)dealloc { [self rest]; }
 - (double)pixels { return self.window ? self.window.backingScaleFactor : 1; }
 - (void)fit {
     const double k = self.pixels; const int w = int(std::lround(self.bounds.size.width * k)), h = int(std::lround(self.bounds.size.height * k));
-    if (w > 0 && h > 0 && (w != _view->image().w || h != _view->image().h)) { _view->resize(w, h); [self step:0]; [self setNeedsDisplay:YES]; }
+    if (w > 0 && h > 0 && (w != _view->image().w || h != _view->image().h)) {
+        _view->resize(w, h); for (int i = 0; i < View::kNumMoving; ++i) { if (!_panes[i]) { _panes[i] = [LentePane_2 layer]; [self.layer addSublayer:_panes[i]]; } [_panes[i] place:_view->moving(i) scale:k]; }
+        [self step:0]; [self setNeedsDisplay:YES];
+    }
 }
 - (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; if (_view && self.window) [self fit]; }
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; if (self.window) [self fit]; }
 - (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow]; [_timer invalidate]; _timer = nil; if (!self.window) { _view->up(); return; }
+    [super viewDidMoveToWindow]; [self rest]; if (!self.window) { _view->up(); return; }
     [self fit]; _last = CACurrentMediaTime(); __weak LenteView_2* weak = self;
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
+    if (@available(macOS 14, *)) { // in step with the screen
+        CADisplayLink* link = [self displayLinkWithTarget:self selector:@selector(nextFrame)]; link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60); [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes]; _link = link; return;
+    }
+#endif
     _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_2* s = weak; if (s) [s nextFrame]; else [t invalidate]; }];
-    _timer.tolerance = .005; [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+    _timer.tolerance = .003; [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
-- (void)nextFrame { const CFTimeInterval now = CACurrentMediaTime(), dt = now - _last; _last = now; if (!self.hiddenOrHasHiddenAncestor) [self step:std::min(.2, dt)]; }
-- (void)step:(double)dt { const double k = self.pixels; for (auto& r : _view->tick(dt)) [self setNeedsDisplayInRect:NSMakeRect(r.x0 / k, r.y0 / k, (r.x1 - r.x0) / k, (r.y1 - r.y0) / k)]; }
+- (void)rest { [_timer invalidate]; _timer = nil; [_link invalidate]; _link = nil; }
+- (void)nextFrame {
+    const CFTimeInterval now = CACurrentMediaTime(), dt = now - _last; if (dt < _view->interval() - .004) return;
+    _last = now; if (self.hiddenOrHasHiddenAncestor || !(self.window.occlusionState & NSWindowOcclusionStateVisible)) return;
+    [self step:std::min(.2, dt)]; _view->spent(CACurrentMediaTime() - now);
+}
+- (void)step:(double)dt {
+    const double k = self.pixels; bool pane[View::kNumMoving] = {};
+    for (auto& r : _view->tick(dt)) {
+        bool inside = false;
+        for (int i = 0; i < View::kNumMoving; ++i) { const IRect a = _panes[i].at; if (r.x0 < a.x1 && r.x1 > a.x0 && r.y0 < a.y1 && r.y1 > a.y0) { pane[i] = true; inside = inside || (r.x0 >= a.x0 && r.x1 <= a.x1 && r.y0 >= a.y0 && r.y1 <= a.y1); } }
+        if (!inside) [self setNeedsDisplayInRect:NSMakeRect(r.x0 / k, r.y0 / k, (r.x1 - r.x0) / k, (r.y1 - r.y0) / k)];
+    }
+    for (int i = 0; i < View::kNumMoving; ++i) if (pane[i]) [_panes[i] show:_view->image()];
+}
 - (void)drawRect:(NSRect)dirty {
     if (!_view->image().w) return;
     // only the parts that changed, drawn upright in this top-down view

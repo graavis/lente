@@ -80,28 +80,44 @@ public:
             return (u >= l * ch ? std::fabs(l - rad) : std::hypot(u - ex, v - ey)) - hw; }, [=](float, float) { return c; });
     }
     // A smooth line through y values at even steps; overlapping pieces are merged first, so a see-through colour stays even.
-    // a line through evenly spaced points; with a glow, that is drawn in the same pass, because finding the distance is the slow part
-    void curve(float x0, float step, const float* y, int n, float width, Color c, float glow = 0, Color glowColor = {}) {
+    void curve(float x0, float step, const float* y, int n, float width, Color c) {
         if (n < 2) return;
-        const float hw = width / 2, all = hw + glow; float lo = y[0], hi = y[0]; for (int i = 1; i < n; ++i) { lo = std::min(lo, y[i]); hi = std::max(hi, y[i]); }
-        const int reach = int(std::ceil(all / step)) + 1; const float far = all + 1;
+        const float hw = width / 2; float lo = y[0], hi = y[0]; for (int i = 1; i < n; ++i) { lo = std::min(lo, y[i]); hi = std::max(hi, y[i]); }
+        const int reach = int(std::ceil(hw / step)) + 1; const float far = hw + 1;
         std::vector<float> top(size_t(n), 1e9f), low(size_t(n), -1e9f); // how high and low the line goes near each step, to skip empty pixels
         for (int i = 0; i < n; ++i) for (int k = std::max(0, i - reach); k <= std::min(n - 1, i + reach + 1); ++k) { top[size_t(i)] = std::min(top[size_t(i)], y[k]); low[size_t(i)] = std::max(low[size_t(i)], y[k]); }
-        auto distance = [&](float px_, float py) {
+        draw({x0 - hw, lo - hw, step * float(n - 1) + width, hi - lo + width}, [&](float px_, float py) {
             const int m = std::min(n - 1, std::max(0, int((px_ - x0) / step))); if (py < top[size_t(m)] - far || py > low[size_t(m)] + far) return 1e6f;
             float best = 1e9f;
             for (int i = std::max(0, m - reach); i <= std::min(n - 2, m + reach); ++i) {
                 const float ax = x0 + step * float(i), dy = y[i + 1] - y[i], qx = px_ - ax, qy = py - y[i], t = std::min(1.f, std::max(0.f, (qx * step + qy * dy) / (step * step + dy * dy)));
                 const float ex = qx - t * step, ey = qy - t * dy; best = std::min(best, ex * ex + ey * ey);
             }
-            return std::sqrt(best) - hw;
-        };
-        const Rect box{x0 - hw, lo - hw, step * float(n - 1) + width, hi - lo + width}; if (glow <= 0) { draw(box, distance, [&](float, float) { return c; }); return; }
-        IRect r = pixels({box.x - glow - 1, box.y - glow - 1, box.w + 2 * glow + 2, box.h + 2 * glow + 2}); r = {std::max(r.x0, clip.x0), std::max(r.y0, clip.y0), std::min(r.x1, clip.x1), std::min(r.y1, clip.y1)};
-        for (int yy = r.y0; yy < r.y1; ++yy) for (int xx = r.x0; xx < r.x1; ++xx) {
-            const float d = distance((float(xx) + .5f) / scale, (float(yy) + .5f) / scale); if (d >= glow) continue;
-            uint32_t& p = px[size_t(yy) * size_t(w) + size_t(xx)]; float g = std::min(1.f, 1 - d / glow); g = g * g * (3 - 2 * g); blend(p, glowColor, g * glowColor.a);
-            const float k = std::min(1.f, .5f - d * scale); if (k > 0) blend(p, c, k * c.a);
+            return std::sqrt(best) - hw; }, [&](float, float) { return c; });
+    }
+    // A glowing line y(x), quick enough to draw 60 times a second. `y` holds its height at the middle of every column of `area`, plus one more on either side.
+    void ribbon(const IRect& area, const float* y, float width, Color c, float glow, Color glowColor) {
+        const int n = area.x1 - area.x0, cell = std::max(1, int(scale + .5f)), step = 3 * cell, reach = int(std::ceil((width / 2 + glow) * scale / float(step))); const float half = width / 2 * scale, soft = glow * scale; // in pixels from here on
+        // the glow is soft, so it is worked out for cells of a point each, from its distance to short straight pieces of the line
+        for (int cx = 0; cx < n; cx += cell) {
+            const int m = cx / step, from = std::max(0, m - reach), to = std::min((n - 1) / step - 1, m + reach); float lo = 1e9f, hi = -1e9f; const float px_ = float(cx) + float(cell) / 2;
+            for (int i = from; i <= to + 1; ++i) { const float v = y[1 + i * step] * scale; lo = std::min(lo, v); hi = std::max(hi, v); }
+            const int x0 = std::max(clip.x0, area.x0 + cx), x1 = std::min(clip.x1, std::min(area.x1, area.x0 + cx + cell));
+            for (int cy = std::max(clip.y0, int(lo - half - soft)) / cell * cell; float(cy) < hi + half + soft && cy < clip.y1; cy += cell) {
+                const float py = float(cy) + float(cell) / 2; float best = 1e9f;
+                for (int i = from; i <= to; ++i) {
+                    const float ay = y[1 + i * step] * scale, dy = y[1 + (i + 1) * step] * scale - ay, qx = px_ - float(i * step) - .5f, qy = py - ay, dx = float(step), t = std::min(1.f, std::max(0.f, (qx * dx + qy * dy) / (dx * dx + dy * dy)));
+                    const float ex = qx - t * dx, ey = qy - t * dy; best = std::min(best, ex * ex + ey * ey);
+                }
+                if (best >= (half + soft) * (half + soft)) continue;
+                float g = std::min(1.f, 1 - (std::sqrt(best) - half) / soft); g = g * g * (3 - 2 * g) * glowColor.a;
+                for (int yy = std::max(clip.y0, cy); yy < std::min(clip.y1, cy + cell); ++yy) for (int x = x0; x < x1; ++x) blend(px[size_t(yy) * size_t(w) + size_t(x)], glowColor, g);
+            }
+        }
+        // the line itself, column by column
+        for (int x = std::max(area.x0, clip.x0); x < std::min(area.x1, clip.x1); ++x) {
+            const float* at = y + (x - area.x0) + 1; const float mid = *at * scale, slope = (at[1] - at[-1]) * scale / 2, k = 1 / std::sqrt(1 + slope * slope), far = (half + 1) / k; // k turns height above the line into distance from it
+            for (int yy = std::max(clip.y0, int(mid - far)); yy < std::min(clip.y1, int(mid + far) + 1); ++yy) { const float v = std::min(1.f, half + .5f - std::fabs(float(yy) + .5f - mid) * k); if (v > 0) blend(px[size_t(yy) * size_t(w) + size_t(x)], c, v * c.a); }
         }
     }
     enum Align { Left, Center, Right };

@@ -13,8 +13,8 @@ double seconds() { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerform
 
 class Child final : public Window {
 public:
-    explicit Child(ViewHost& h) : view_(h) {}
-    ~Child() override { if (hwnd_) { KillTimer(hwnd_, 1); SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0); DestroyWindow(hwnd_); } UnregisterClassW(class_.c_str(), module()); }
+    explicit Child(ViewHost& h) : view_(h, 2) {} // 30 frames a second is plenty, and leaves an older PC alone
+    ~Child() override { if (hwnd_) { KillTimer(hwnd_, 1); SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0); DestroyWindow(hwnd_); } UnregisterClassW(class_.c_str(), module()); drop(); }
     bool open(HWND parent, int w, int h) {
         class_ = L"Lente" + std::to_wstring(reinterpret_cast<uintptr_t>(this)); // a class of its own, so that nothing is left behind when the plug-in unloads
         WNDCLASSEXW c{}; c.cbSize = sizeof c; c.style = CS_DBLCLKS; c.lpfnWndProc = proc; c.hInstance = module(); c.lpszClassName = class_.c_str(); c.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
@@ -26,14 +26,26 @@ public:
 
 private:
     void tick() {
-        const double now = seconds(), dt = now - last_; if (dt < View::kFrame * .9 && !soon_) return;
-        last_ = now; soon_ = false;
-        for (auto& r : view_.tick(std::min(dt, .2))) { const RECT q{r.x0, r.y0, r.x1, r.y1}; InvalidateRect(hwnd_, &q, FALSE); }
+        const double now = seconds(), dt = now - last_; if ((dt < view_.interval() - .004 && !soon_) || !IsWindowVisible(hwnd_) || IsIconic(GetAncestor(hwnd_, GA_ROOT))) return;
+        last_ = now; soon_ = false; const auto& parts = view_.tick(std::min(dt, .2)); const Canvas& c = view_.image(); if (parts.empty() || !shared(c)) return;
+        GdiFlush(); // Windows may still be reading the last picture
+        for (auto& r : parts) {
+            for (int y = r.y0; y < r.y1; ++y) std::copy_n(&c.px[size_t(y) * size_t(c.w) + size_t(r.x0)], r.x1 - r.x0, bits_ + size_t(y) * size_t(c.w) + size_t(r.x0));
+            const RECT q{r.x0, r.y0, r.x1, r.y1}; InvalidateRect(hwnd_, &q, FALSE);
+        }
+        UpdateWindow(hwnd_); view_.spent(seconds() - now);
     }
+    // The picture in memory that Windows can copy from directly, so that a small change costs little however large the window is.
+    bool shared(const Canvas& c) {
+        if (dc_ && w_ == c.w && h_ == c.h) return true;
+        drop(); BITMAPINFO b{}; b.bmiHeader.biSize = sizeof b.bmiHeader; b.bmiHeader.biWidth = c.w; b.bmiHeader.biHeight = -c.h; b.bmiHeader.biPlanes = 1; b.bmiHeader.biBitCount = 32; b.bmiHeader.biCompression = BI_RGB;
+        void* bits = nullptr; bitmap_ = CreateDIBSection(nullptr, &b, DIB_RGB_COLORS, &bits, nullptr, 0); dc_ = CreateCompatibleDC(nullptr); if (!bitmap_ || !dc_) { drop(); return false; }
+        before_ = SelectObject(dc_, bitmap_); bits_ = static_cast<uint32_t*>(bits); w_ = c.w; h_ = c.h; std::copy(c.px.begin(), c.px.end(), bits_); return true;
+    }
+    void drop() { if (dc_) { if (before_) SelectObject(dc_, before_); DeleteDC(dc_); } if (bitmap_) DeleteObject(bitmap_); dc_ = nullptr; bitmap_ = nullptr; before_ = nullptr; bits_ = nullptr; }
     void paint() {
-        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd_, &ps); const Canvas& c = view_.image();
-        BITMAPINFO b{}; b.bmiHeader.biSize = sizeof b.bmiHeader; b.bmiHeader.biWidth = c.w; b.bmiHeader.biHeight = -c.h; b.bmiHeader.biPlanes = 1; b.bmiHeader.biBitCount = 32; b.bmiHeader.biCompression = BI_RGB;
-        if (c.w > 0) SetDIBitsToDevice(dc, 0, 0, DWORD(c.w), DWORD(c.h), 0, 0, 0, UINT(c.h), c.px.data(), &b, DIB_RGB_COLORS); // Windows leaves out what did not change
+        PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd_, &ps); const RECT& r = ps.rcPaint;
+        if (shared(view_.image())) BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, dc_, r.left, r.top, SRCCOPY); // only what changed
         EndPaint(hwnd_, &ps);
     }
     void changed() { soon_ = true; }
@@ -43,7 +55,7 @@ private:
             case WM_TIMER: w->tick(); return 0;
             case WM_PAINT: w->paint(); return 0;
             case WM_ERASEBKGND: return 1;
-            case WM_SIZE: if (LOWORD(b) && HIWORD(b)) { w->view_.resize(LOWORD(b), HIWORD(b)); w->changed(); w->tick(); } return 0;
+            case WM_SIZE: if (LOWORD(b) && HIWORD(b)) { w->view_.resize(LOWORD(b), HIWORD(b)); w->changed(); w->tick(); InvalidateRect(h, nullptr, FALSE); } return 0;
             case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:
                 SetCapture(h); w->view_.down(GET_X_LPARAM(b), GET_Y_LPARAM(b), m == WM_LBUTTONDBLCLK, (a & MK_CONTROL) != 0); w->changed(); return 0;
             case WM_MOUSEMOVE: w->view_.move(GET_X_LPARAM(b), GET_Y_LPARAM(b), (a & MK_SHIFT) != 0); if (w->view_.dragging()) w->changed(); return 0;
@@ -55,6 +67,7 @@ private:
         return DefWindowProcW(h, m, a, b);
     }
     View view_; HWND hwnd_ = nullptr; std::wstring class_; double last_ = 0; bool soon_ = false;
+    HDC dc_ = nullptr; HBITMAP bitmap_ = nullptr; HGDIOBJ before_ = nullptr; uint32_t* bits_ = nullptr; int w_ = 0, h_ = 0;
 };
 
 } // namespace
