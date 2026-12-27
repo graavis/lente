@@ -26,7 +26,7 @@ static double play(AudioUnit au, double seconds, UInt32 channels = 2) {
     }
     return std::sqrt(e / 512);
 }
-static void spin(double s, AudioUnit au) { NSDate* end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) { if (au) play(au, .0117); [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.011]]; } }
+static void spin(double s, AudioUnit au) { NSDate* end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) { if (au) play(au, .0117); NSDate* next = [NSDate dateWithTimeIntervalSinceNow:.011]; while (NSEvent* e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:next inMode:NSDefaultRunLoopMode dequeue:YES]) [NSApp sendEvent:e]; } } // as an app does; without its events macOS counts the window as hidden, and nothing moves
 static float get(AudioUnit u, int id) { AudioUnitParameterValue v = -999; OK(AudioUnitGetParameter(u, UInt32(id), 0, 0, &v)); return v; }
 int main(int argc, char** argv) { @autoreleasepool {
     if (argc < 3) return 2;

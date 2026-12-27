@@ -374,7 +374,7 @@ struct UnitHost final : ViewHost {
 @implementation LenteView_2 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; id _link; LentePane_2* _panes[View::kNumMoving]; }
 - (instancetype)initWithUnit:(AudioUnit)unit {
     if (!(self = [super initWithFrame:NSMakeRect(0, 0, View::kWidth, View::kHeight)])) return nil;
-    _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host); self.wantsLayer = YES; self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay; return self;
+    _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host, 2); self.wantsLayer = YES; self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay; return self;
 }
 - (NSSize)intrinsicContentSize { return NSMakeSize(View::kWidth, View::kHeight); }
 - (BOOL)isFlipped { return YES; }

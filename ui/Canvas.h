@@ -99,18 +99,20 @@ public:
     void ribbon(const IRect& area, const float* y, float width, Color c, float glow, Color glowColor) {
         const int n = area.x1 - area.x0, cell = std::max(1, int(scale + .5f)), step = 3 * cell, reach = int(std::ceil((width / 2 + glow) * scale / float(step))); const float half = width / 2 * scale, soft = glow * scale; // in pixels from here on
         // the glow is soft, so it is worked out for cells of a point each, from its distance to short straight pieces of the line
+        std::vector<float> nearest;
         for (int cx = 0; cx < n; cx += cell) {
             const int m = cx / step, from = std::max(0, m - reach), to = std::min((n - 1) / step - 1, m + reach); float lo = 1e9f, hi = -1e9f; const float px_ = float(cx) + float(cell) / 2;
             for (int i = from; i <= to + 1; ++i) { const float v = y[1 + i * step] * scale; lo = std::min(lo, v); hi = std::max(hi, v); }
             const int x0 = std::max(clip.x0, area.x0 + cx), x1 = std::min(clip.x1, std::min(area.x1, area.x0 + cx + cell));
-            for (int cy = std::max(clip.y0, int(lo - half - soft)) / cell * cell; float(cy) < hi + half + soft && cy < clip.y1; cy += cell) {
-                const float py = float(cy) + float(cell) / 2; float best = 1e9f;
-                for (int i = from; i <= to; ++i) {
-                    const float ay = y[1 + i * step] * scale, dy = y[1 + (i + 1) * step] * scale - ay, qx = px_ - float(i * step) - .5f, qy = py - ay, dx = float(step), t = std::min(1.f, std::max(0.f, (qx * dx + qy * dy) / (dx * dx + dy * dy)));
-                    const float ex = qx - t * dx, ey = qy - t * dy; best = std::min(best, ex * ex + ey * ey);
-                }
-                if (best >= (half + soft) * (half + soft)) continue;
-                float g = std::min(1.f, 1 - (std::sqrt(best) - half) / soft); g = g * g * (3 - 2 * g) * glowColor.a;
+            const int top = std::max(clip.y0, int(lo - half - soft)) / cell * cell, rows = std::max(0, (std::min(clip.y1, int(std::ceil(hi + half + soft))) - top + cell - 1) / cell);
+            nearest.assign(size_t(rows), 1e9f); float* best = nearest.data();
+            for (int i = from; i <= to; ++i) { // piece by piece, so that the compiler can work out several rows at once
+                const float ay = y[1 + i * step] * scale, dx = float(step), dy = y[1 + (i + 1) * step] * scale - ay, qx = px_ - float(i * step) - .5f, inv = 1 / (dx * dx + dy * dy), y0 = float(top) + float(cell) / 2 - ay, high = float(cell);
+                for (int r = 0; r < rows; ++r) { const float qy = y0 + float(r) * high, t = std::min(1.f, std::max(0.f, (qx * dx + qy * dy) * inv)), ex = qx - t * dx, ey = qy - t * dy, d = ex * ex + ey * ey; best[r] = std::min(best[r], d); }
+            }
+            for (int r = 0; r < rows; ++r) {
+                if (best[r] >= (half + soft) * (half + soft)) continue;
+                float g = std::min(1.f, 1 - (std::sqrt(best[r]) - half) / soft); g = g * g * (3 - 2 * g) * glowColor.a; const int cy = top + r * cell;
                 for (int yy = std::max(clip.y0, cy); yy < std::min(clip.y1, cy + cell); ++yy) for (int x = x0; x < x1; ++x) blend(px[size_t(yy) * size_t(w) + size_t(x)], glowColor, g);
             }
         }

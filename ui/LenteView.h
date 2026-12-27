@@ -50,7 +50,7 @@ public:
         idle_ = s.blocks == blocks_ ? idle_ + dt : 0; blocks_ = s.blocks; if (idle_ > .4) { s.awake = false; s.level = 0; } // the host has stopped sending audio
         level_ = s.level > level_ ? s.level : level_ + (s.level - level_) * float(std::min(1., dt * 6));
         const bool run = s.awake && (s.tapeSpeed > 0 || moving_); moving_ = s.awake && s.tapeSpeed > 0;
-        if (menu_) all_ = true; // the list lies over everything
+        if (menu_ && !all_) return dirty_; // the list lies over everything, so the picture waits until it closes
         if (all_) { front_.copyFrom(back_, {0, 0, front_.w, front_.h}); }
         if (run) {
             static const float turns[] = {.12f, .2f, .32f, .5f}; angle_ += float(dt * 2 * kPi) * turns[int(host_.viewGet(P_SPEED))] * s.tapeSpeed; if (angle_ > 1e4f) angle_ = 0;
