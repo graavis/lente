@@ -18,7 +18,7 @@ Double-click a knob to reset it, or hold Shift while dragging for fine control.
 
 | | Mac | Windows |
 |---|---|---|
-| Download | Installer coming soon, or build it yourself | [Lente-2.0.0-Windows.zip](../../raw/main/downloads/Lente-2.0.0-Windows.zip) |
+| Download | [Lente-2.0.0.pkg](../../raw/main/downloads/Lente-2.0.0.pkg) | [Lente-2.0.0-Windows.zip](../../raw/main/downloads/Lente-2.0.0-Windows.zip) |
 | Format | Audio Unit, for Logic Pro | VST®3, for Cubase and other VST3 hosts |
 | Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 |
 
