@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Lente</title>
+  <welcome file="welcome.html"/>
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <!-- into the home folder, where Lente 1.0 was, so that there is never a second copy -->
+  <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
+  <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>
+  <choices-outline><line choice="main"/></choices-outline>
+  <choice id="main" title="Lente"><pkg-ref id="lv.davis.lente.pkg"/></choice>
+  <pkg-ref id="lv.davis.lente.pkg">LenteComponent.pkg</pkg-ref>
+</installer-gui-script>

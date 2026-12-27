@@ -1,0 +1,402 @@
+// Lente: Audio Unit v2 effect, written straight against the AudioToolbox plug-in interface.
+#import <AudioToolbox/AudioToolbox.h>
+#import <AudioUnit/AUCocoaUIView.h>
+#import <Cocoa/Cocoa.h>
+#include <memory>
+#include <os/lock.h>
+#include "../ui/LenteView.h"
+#include "Version.h"
+#if defined(__SSE__)
+#include <xmmintrin.h>
+#endif
+
+using namespace lente;
+
+// Lente's own properties, between the plug-in and its window
+enum : AudioUnitPropertyID { kLenteProp_Snapshot = 64001 };
+struct UiSnapshot { Snapshot s; SInt32 preset; };
+
+@interface LenteViewFactory_2 : NSObject <AUCocoaUIBase>
+@end
+
+namespace {
+
+struct Listener { AudioUnitPropertyID id; AudioUnitPropertyListenerProc proc; void* user; };
+struct Notify { AURenderCallback proc; void* user; };
+
+struct Plug {
+    AudioComponentPlugInInterface iface;       // must be first: the host holds a pointer to this
+    AudioUnit self = nullptr;
+    Engine engine;
+    double sampleRate = 44100;
+    UInt32 channels[2] = {2, 2};               // in, out
+    UInt32 maxFrames = 1156;
+    bool initialized = false;
+    AUPreset present{0, nullptr};
+    AudioUnitConnection source{}; AURenderCallbackStruct callback{};
+    HostCallbackInfo host{};
+    OSStatus lastRenderError = noErr;
+    UInt32 offline = 0;
+    CFStringRef context = nullptr;
+    std::vector<float> in[2], own[2];
+    os_unfair_lock lock = OS_UNFAIR_LOCK_INIT; // guards the two lists below, held only for copies
+    std::vector<Listener> listeners;
+    std::vector<Notify> notifies, notifyNow;   // notifyNow: the render thread's copy
+};
+Plug* P(void* p) { return static_cast<Plug*>(p); }
+
+const AUPreset* factoryPresets() {
+    static AUPreset* list = [] { AUPreset* a = new AUPreset[kNumPresets]; for (int i = 0; i < kNumPresets; ++i) a[i] = {i, CFStringCreateWithCString(nullptr, kPresets[i].name, kCFStringEncodingUTF8)}; return a; }();
+    return list;
+}
+void setPresent(Plug* u, SInt32 number, CFStringRef name) {
+    if (name) CFRetain(name);
+    if (u->present.presetName) CFRelease(u->present.presetName);
+    u->present = {number, name};
+}
+void changed(Plug* u, AudioUnitPropertyID id, AudioUnitScope scope = kAudioUnitScope_Global) {
+    os_unfair_lock_lock(&u->lock); auto copy = u->listeners; os_unfair_lock_unlock(&u->lock);
+    for (auto& l : copy) if (l.id == id) l.proc(l.user, u->self, id, scope, 0);
+}
+AudioStreamBasicDescription format(double sr, UInt32 channels) {
+    AudioStreamBasicDescription f{};
+    f.mSampleRate = sr; f.mFormatID = kAudioFormatLinearPCM; f.mFormatFlags = kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved;
+    f.mBytesPerPacket = f.mBytesPerFrame = 4; f.mFramesPerPacket = 1; f.mChannelsPerFrame = channels; f.mBitsPerChannel = 32;
+    return f;
+}
+bool possible(UInt32 in, UInt32 out) { return (in == 1 || in == 2) && (out == 2 || out == in); } // mono, stereo, mono to stereo
+
+// ------------------------------------------------------------ saved state: the same as in 1.0
+// "data" holds big-endian words: scope, element, count, then count pairs of parameter number and value.
+CFPropertyListRef copyState(Plug* u) {
+    AudioComponentDescription d{}; AudioComponentGetDescription(AudioComponentInstanceGetComponent(u->self), &d);
+    std::vector<UInt32> w = {0, 0, CFSwapInt32HostToBig(kNumParams)};
+    for (int i = 0; i < kNumParams; ++i) { const float v = u->engine.get(i); UInt32 bits; memcpy(&bits, &v, 4); w.push_back(CFSwapInt32HostToBig(UInt32(i))); w.push_back(CFSwapInt32HostToBig(bits)); }
+    NSDictionary* state = @{
+        @kAUPresetVersionKey: @0, @kAUPresetTypeKey: @(d.componentType), @kAUPresetSubtypeKey: @(d.componentSubType), @kAUPresetManufacturerKey: @(d.componentManufacturer),
+        @kAUPresetNameKey: u->present.presetName ? (__bridge NSString*)u->present.presetName : @"Untitled", @"preset-number": @(u->present.presetNumber),
+        @kAUPresetDataKey: [NSData dataWithBytes:w.data() length:w.size() * 4] };
+    return CFBridgingRetain(state);
+}
+OSStatus restoreState(Plug* u, CFPropertyListRef plist) {
+    NSDictionary* s = (__bridge id)plist; if (![s isKindOfClass:[NSDictionary class]]) return kAudioUnitErr_InvalidPropertyValue;
+    AudioComponentDescription d{}; AudioComponentGetDescription(AudioComponentInstanceGetComponent(u->self), &d);
+    NSNumber *sub = s[@kAUPresetSubtypeKey], *man = s[@kAUPresetManufacturerKey];
+    if (![sub isKindOfClass:[NSNumber class]] || ![man isKindOfClass:[NSNumber class]] || sub.unsignedIntValue != d.componentSubType || man.unsignedIntValue != d.componentManufacturer) return kAudioUnitErr_InvalidPropertyValue;
+    NSData* data = s[@kAUPresetDataKey]; if (![data isKindOfClass:[NSData class]] || data.length < 12) return kAudioUnitErr_InvalidPropertyValue;
+    auto word = [&](size_t i) { UInt32 v; memcpy(&v, static_cast<const char*>(data.bytes) + 4 * i, 4); return CFSwapInt32BigToHost(v); };
+    const UInt32 count = word(2); if (count > 4096 || data.length < 12 + size_t(count) * 8) return kAudioUnitErr_InvalidPropertyValue;
+    float v[kNumParams]; for (int i = 0; i < kNumParams; ++i) v[i] = kParams[i].def;
+    for (UInt32 k = 0; k < count; ++k) { const UInt32 id = word(3 + 2 * k), bits = word(4 + 2 * k); if (id < kNumParams) memcpy(&v[id], &bits, 4); }
+    for (int i = 0; i < kNumParams; ++i) u->engine.set(i, v[i]);
+    NSString* name = s[@kAUPresetNameKey]; NSNumber* number = s[@"preset-number"]; SInt32 n = [number isKindOfClass:[NSNumber class]] ? number.intValue : -1; if (n < 0 || n >= kNumPresets) n = -1;
+    setPresent(u, n, [name isKindOfClass:[NSString class]] ? (__bridge CFStringRef)name : CFSTR("Untitled")); changed(u, kAudioUnitProperty_PresentPreset); return noErr;
+}
+
+// ------------------------------------------------------------ properties
+OSStatus propertyInfo(void*, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement el, UInt32* outSize, Boolean* outWritable) {
+    UInt32 size = 0; Boolean w = false; const bool global = scope == kAudioUnitScope_Global, input = scope == kAudioUnitScope_Input, output = scope == kAudioUnitScope_Output;
+    if (scope > kAudioUnitScope_Note && scope != kAudioUnitScope_Layer && scope != kAudioUnitScope_LayerItem) return kAudioUnitErr_InvalidScope;
+    if (id != kAudioUnitProperty_ParameterInfo && id != kAudioUnitProperty_ParameterValueStrings && el != 0) return kAudioUnitErr_InvalidElement;
+    bool needsGlobal = true;
+    switch (id) {
+        case kAudioUnitProperty_SampleRate: size = sizeof(Float64); w = true; needsGlobal = false; break;
+        case kAudioUnitProperty_StreamFormat: size = sizeof(AudioStreamBasicDescription); w = true; needsGlobal = false; break;
+        case kAudioUnitProperty_ParameterList: size = global ? kNumParams * sizeof(AudioUnitParameterID) : 0; needsGlobal = false; break;
+        case kAudioUnitProperty_ElementCount: size = sizeof(UInt32); needsGlobal = false; break;
+        case kAudioUnitProperty_MakeConnection: if (!input && !global) return kAudioUnitErr_InvalidScope; size = sizeof(AudioUnitConnection); w = true; needsGlobal = false; break;
+        case kAudioUnitProperty_SetRenderCallback: if (!input && !global) return kAudioUnitErr_InvalidScope; size = sizeof(AURenderCallbackStruct); w = true; needsGlobal = false; break;
+        case kAudioUnitProperty_ParameterInfo: if (global && el >= kNumParams) return kAudioUnitErr_InvalidParameter; size = sizeof(AudioUnitParameterInfo); break;
+        case kAudioUnitProperty_ParameterValueStrings: if (global && el >= kNumParams) return kAudioUnitErr_InvalidParameter; if (global && !choices(int(el))) return kAudioUnitErr_InvalidProperty; size = sizeof(CFArrayRef); break;
+        case kAudioUnitProperty_ParameterStringFromValue: size = sizeof(AudioUnitParameterStringFromValue); break;
+        case kAudioUnitProperty_ClassInfo: size = sizeof(CFPropertyListRef); w = true; break;
+        case kAudioUnitProperty_Latency: case kAudioUnitProperty_TailTime: size = sizeof(Float64); break;
+        case kAudioUnitProperty_SupportedNumChannels: size = 3 * sizeof(AUChannelInfo); break;
+        case kAudioUnitProperty_MaximumFramesPerSlice: size = sizeof(UInt32); w = true; break;
+        case kAudioUnitProperty_LastRenderError: size = sizeof(OSStatus); break;
+        case kAudioUnitProperty_FactoryPresets: size = sizeof(CFArrayRef); break;
+        case kAudioUnitProperty_PresentPreset: size = sizeof(AUPreset); w = true; break;
+        case kAudioUnitProperty_HostCallbacks: size = sizeof(HostCallbackInfo); w = true; break;
+        case kAudioUnitProperty_ContextName: size = sizeof(CFStringRef); w = true; break;
+        case kAudioUnitProperty_BypassEffect: case kAudioUnitProperty_OfflineRender: case kAudioUnitProperty_InPlaceProcessing: size = sizeof(UInt32); w = true; break;
+        case kAudioUnitProperty_CocoaUI: size = sizeof(AudioUnitCocoaViewInfo); break;
+        case kLenteProp_Snapshot: size = sizeof(UiSnapshot); break;
+        default: return kAudioUnitErr_InvalidProperty;
+    }
+    if (needsGlobal ? !global : !(global || input || output) && id != kAudioUnitProperty_ParameterList && id != kAudioUnitProperty_ElementCount) return kAudioUnitErr_InvalidScope;
+    if (outSize) *outSize = size;
+    if (outWritable) *outWritable = w;
+    return noErr;
+}
+
+void describeParam(int i, AudioUnitParameterInfo& p) {
+    static CFStringRef names[kNumParams]; static dispatch_once_t once;
+    dispatch_once(&once, ^{ for (int k = 0; k < kNumParams; ++k) names[k] = CFStringCreateWithCString(nullptr, kParams[k].name, kCFStringEncodingUTF8); });
+    const ParamDef& d = kParams[i]; p = {}; strlcpy(p.name, d.name, sizeof p.name); p.cfNameString = names[i]; p.minValue = d.min; p.maxValue = d.max; p.defaultValue = d.def;
+    p.flags = kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable | kAudioUnitParameterFlag_HasCFNameString;
+    if (d.unit != U_CHOICE) p.flags |= kAudioUnitParameterFlag_IsHighResolution | kAudioUnitParameterFlag_ValuesHaveStrings;
+    if (d.unit == U_HZ) p.flags |= kAudioUnitParameterFlag_DisplayLogarithmic;
+    p.unit = i == P_STOP ? kAudioUnitParameterUnit_Boolean : d.unit == U_CHOICE ? kAudioUnitParameterUnit_Indexed : d.unit == U_PERCENT ? kAudioUnitParameterUnit_Percent : d.unit == U_HZ ? kAudioUnitParameterUnit_Hertz : kAudioUnitParameterUnit_Decibels;
+}
+
+OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement el, void* out, UInt32* ioSize) {
+    Plug* u = P(self); UInt32 need = 0; Boolean w; OSStatus err = propertyInfo(self, id, scope, el, &need, &w); if (err) return err;
+    if (!ioSize) return kAudio_ParamError;
+    if (!out) { *ioSize = need; return noErr; }
+    if (id == kAudioUnitProperty_MakeConnection || id == kAudioUnitProperty_SetRenderCallback) return kAudioUnitErr_InvalidProperty; // only to be set
+    if (*ioSize < need) return kAudioUnitErr_InvalidPropertyValue;
+    *ioSize = need;
+    @autoreleasepool { switch (id) {
+        case kAudioUnitProperty_ClassInfo: *(CFPropertyListRef*)out = copyState(u); break;
+        case kAudioUnitProperty_SampleRate: *(Float64*)out = u->sampleRate; break;
+        case kAudioUnitProperty_StreamFormat: *(AudioStreamBasicDescription*)out = format(u->sampleRate, u->channels[scope == kAudioUnitScope_Input ? 0 : 1]); break;
+        case kAudioUnitProperty_ParameterList: for (UInt32 i = 0; i < need / sizeof(AudioUnitParameterID); ++i) ((AudioUnitParameterID*)out)[i] = i; break;
+        case kAudioUnitProperty_ParameterInfo: describeParam(int(el), *(AudioUnitParameterInfo*)out); break;
+        case kAudioUnitProperty_ParameterValueStrings: { NSMutableArray* a = [NSMutableArray array]; for (int i = 0; i <= int(kParams[el].max); ++i) [a addObject:@(choices(int(el))[i])]; *(CFArrayRef*)out = (CFArrayRef)CFBridgingRetain(a); break; }
+        case kAudioUnitProperty_ParameterStringFromValue: {
+            auto* q = (AudioUnitParameterStringFromValue*)out; if (q->inParamID >= kNumParams) return kAudioUnitErr_InvalidParameter;
+            char b[64]; formatParam(int(q->inParamID), q->inValue ? *q->inValue : u->engine.get(int(q->inParamID)), b, sizeof b); q->outString = CFStringCreateWithCString(nullptr, b, kCFStringEncodingUTF8); break; }
+        case kAudioUnitProperty_ElementCount: *(UInt32*)out = scope <= kAudioUnitScope_Output ? 1 : 0; break;
+        case kAudioUnitProperty_Latency: *(Float64*)out = Engine::latencyFor(u->sampleRate) / u->sampleRate; break;
+        case kAudioUnitProperty_TailTime: *(Float64*)out = Engine::tailSeconds(); break;
+        case kAudioUnitProperty_SupportedNumChannels: { auto* c = (AUChannelInfo*)out; c[0] = {1, 1}; c[1] = {2, 2}; c[2] = {1, 2}; break; }
+        case kAudioUnitProperty_MaximumFramesPerSlice: *(UInt32*)out = u->maxFrames; break;
+        case kAudioUnitProperty_LastRenderError: *(OSStatus*)out = u->lastRenderError; u->lastRenderError = noErr; break;
+        case kAudioUnitProperty_FactoryPresets: { CFMutableArrayRef a = CFArrayCreateMutable(nullptr, kNumPresets, nullptr); for (int i = 0; i < kNumPresets; ++i) CFArrayAppendValue(a, &factoryPresets()[i]); *(CFArrayRef*)out = a; break; }
+        case kAudioUnitProperty_PresentPreset: *(AUPreset*)out = u->present; if (u->present.presetName) CFRetain(u->present.presetName); break;
+        case kAudioUnitProperty_HostCallbacks: *(HostCallbackInfo*)out = u->host; break;
+        case kAudioUnitProperty_ContextName: *(CFStringRef*)out = u->context; if (u->context) CFRetain(u->context); break;
+        case kAudioUnitProperty_BypassEffect: *(UInt32*)out = u->engine.bypass(); break;
+        case kAudioUnitProperty_OfflineRender: *(UInt32*)out = u->offline; break;
+        case kAudioUnitProperty_InPlaceProcessing: *(UInt32*)out = 1; break;
+        case kAudioUnitProperty_CocoaUI: { auto* v = (AudioUnitCocoaViewInfo*)out; v->mCocoaAUViewBundleLocation = (CFURLRef)CFBridgingRetain([NSBundle bundleForClass:[LenteViewFactory_2 class]].bundleURL); v->mCocoaAUViewClass[0] = CFSTR("LenteViewFactory_2"); break; }
+        case kLenteProp_Snapshot: { auto* s = (UiSnapshot*)out; u->engine.snapshot(s->s); s->preset = u->present.presetNumber; break; }
+        default: return kAudioUnitErr_InvalidProperty;
+    } }
+    return noErr;
+}
+
+OSStatus setProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement el, const void* in, UInt32 size) {
+    Plug* u = P(self); UInt32 need = 0; Boolean w = false; OSStatus err = propertyInfo(self, id, scope, el, &need, &w); if (err) return err;
+    if (!w) return kAudioUnitErr_PropertyNotWritable;
+    if (id == kAudioUnitProperty_HostCallbacks) { u->host = {}; if (in) memcpy(&u->host, in, std::min<size_t>(size, sizeof u->host)); return noErr; } // hosts may pass an older, shorter struct
+    if (id == kAudioUnitProperty_MakeConnection) { u->source = {}; if (in && size >= need) { u->source = *(const AudioUnitConnection*)in; u->callback = {}; } return noErr; }
+    if (id == kAudioUnitProperty_SetRenderCallback) { u->callback = {}; if (in && size >= need) { u->callback = *(const AURenderCallbackStruct*)in; u->source = {}; } return noErr; }
+    if (!in || size < need) return kAudioUnitErr_InvalidPropertyValue;
+    @autoreleasepool { switch (id) {
+        case kAudioUnitProperty_ClassInfo: return restoreState(u, *(const CFPropertyListRef*)in);
+        case kAudioUnitProperty_SampleRate: case kAudioUnitProperty_StreamFormat: {
+            const int side = scope == kAudioUnitScope_Input ? 0 : 1; double sr; UInt32 ch = u->channels[side];
+            if (id == kAudioUnitProperty_SampleRate) sr = *(const Float64*)in;
+            else {
+                auto& f = *(const AudioStreamBasicDescription*)in; sr = f.mSampleRate; ch = f.mChannelsPerFrame;
+                if (f.mFormatID != kAudioFormatLinearPCM || ch < 1 || ch > 2 || f.mBitsPerChannel != 32 || !(f.mFormatFlags & kAudioFormatFlagIsFloat) || !(f.mFormatFlags & kAudioFormatFlagIsNonInterleaved) || (f.mFormatFlags & kAudioFormatFlagIsBigEndian)) return kAudioUnitErr_FormatNotSupported;
+            }
+            if (!(sr >= 8000 && sr <= 768000)) return kAudioUnitErr_FormatNotSupported;
+            if (sr == u->sampleRate && ch == u->channels[side]) return noErr;
+            if (u->initialized) return kAudioUnitErr_Initialized;
+            const bool rate = sr != u->sampleRate; u->sampleRate = sr; u->channels[side] = ch;
+            changed(u, kAudioUnitProperty_StreamFormat, side ? kAudioUnitScope_Output : kAudioUnitScope_Input);
+            if (rate) { changed(u, kAudioUnitProperty_StreamFormat, side ? kAudioUnitScope_Input : kAudioUnitScope_Output); changed(u, kAudioUnitProperty_SampleRate, scope); changed(u, kAudioUnitProperty_Latency); }
+            return noErr; }
+        case kAudioUnitProperty_MaximumFramesPerSlice: if (u->initialized) return kAudioUnitErr_Initialized; u->maxFrames = *(const UInt32*)in; changed(u, id); return noErr;
+        case kAudioUnitProperty_PresentPreset: {
+            auto& p = *(const AUPreset*)in;
+            if (p.presetNumber >= 0) { if (p.presetNumber >= kNumPresets) return kAudioUnitErr_InvalidPropertyValue; for (int i = 0; i < kNumParams; ++i) u->engine.set(i, kPresets[p.presetNumber].v[i]); setPresent(u, p.presetNumber, factoryPresets()[p.presetNumber].presetName); }
+            else { if (!p.presetName) return kAudioUnitErr_InvalidPropertyValue; setPresent(u, p.presetNumber, p.presetName); }
+            changed(u, id); return noErr; }
+        case kAudioUnitProperty_ContextName: { CFStringRef s = *(const CFStringRef*)in; if (s) CFRetain(s); if (u->context) CFRelease(u->context); u->context = s; return noErr; }
+        case kAudioUnitProperty_BypassEffect: u->engine.setBypass(*(const UInt32*)in != 0); changed(u, id); return noErr;
+        case kAudioUnitProperty_OfflineRender: u->offline = *(const UInt32*)in; return noErr;
+        case kAudioUnitProperty_InPlaceProcessing: return noErr;
+        default: return kAudioUnitErr_InvalidProperty;
+    } }
+}
+
+OSStatus addListener(void* self, AudioUnitPropertyID id, AudioUnitPropertyListenerProc proc, void* user) { Plug* u = P(self); os_unfair_lock_lock(&u->lock); u->listeners.push_back({id, proc, user}); os_unfair_lock_unlock(&u->lock); return noErr; }
+template <class L, class F> void removeIf(Plug* u, L& list, F match) { os_unfair_lock_lock(&u->lock); list.erase(std::remove_if(list.begin(), list.end(), match), list.end()); os_unfair_lock_unlock(&u->lock); }
+OSStatus removeListenerUser(void* self, AudioUnitPropertyID id, AudioUnitPropertyListenerProc proc, void* user) { removeIf(P(self), P(self)->listeners, [&](const Listener& x) { return x.id == id && x.proc == proc && x.user == user; }); return noErr; }
+OSStatus removeListener(void* self, AudioUnitPropertyID id, AudioUnitPropertyListenerProc proc) { removeIf(P(self), P(self)->listeners, [&](const Listener& x) { return x.id == id && x.proc == proc; }); return noErr; }
+OSStatus addNotify(void* self, AURenderCallback proc, void* user) { Plug* u = P(self); os_unfair_lock_lock(&u->lock); if (u->notifies.size() < 32) u->notifies.push_back({proc, user}); os_unfair_lock_unlock(&u->lock); return noErr; }
+OSStatus removeNotify(void* self, AURenderCallback proc, void* user) { removeIf(P(self), P(self)->notifies, [&](const Notify& x) { return x.proc == proc && x.user == user; }); return noErr; }
+
+// ------------------------------------------------------------ parameters
+OSStatus getParameter(void* self, AudioUnitParameterID id, AudioUnitScope scope, AudioUnitElement el, AudioUnitParameterValue* out) {
+    if (scope != kAudioUnitScope_Global) return kAudioUnitErr_InvalidScope;
+    if (el != 0) return kAudioUnitErr_InvalidElement;
+    if (id >= kNumParams) return kAudioUnitErr_InvalidParameter;
+    if (!out) return kAudio_ParamError;
+    *out = P(self)->engine.get(int(id)); return noErr;
+}
+OSStatus setParameter(void* self, AudioUnitParameterID id, AudioUnitScope scope, AudioUnitElement el, AudioUnitParameterValue v, UInt32) {
+    if (scope != kAudioUnitScope_Global) return kAudioUnitErr_InvalidScope;
+    if (el != 0) return kAudioUnitErr_InvalidElement;
+    if (id >= kNumParams) return kAudioUnitErr_InvalidParameter;
+    P(self)->engine.set(int(id), v); return noErr;
+}
+OSStatus scheduleParameters(void* self, const AudioUnitParameterEvent* ev, UInt32 n) {
+    for (UInt32 i = 0; i < n; ++i) { const auto& e = ev[i]; if (OSStatus err = setParameter(self, e.parameter, e.scope, e.element, e.eventType == kParameterEvent_Immediate ? e.eventValues.immediate.value : e.eventValues.ramp.endValue, 0)) return err; }
+    return noErr;
+}
+
+// ------------------------------------------------------------ life cycle and audio
+OSStatus initialize(void* self) {
+    Plug* u = P(self); if (u->initialized) return noErr;
+    if (!possible(u->channels[0], u->channels[1])) return kAudioUnitErr_FormatNotSupported;
+    u->engine.prepare(u->sampleRate); for (int c = 0; c < 2; ++c) { u->in[c].assign(u->maxFrames, 0.f); u->own[c].assign(u->maxFrames, 0.f); }
+    u->initialized = true; return noErr;
+}
+OSStatus uninitialize(void* self) { P(self)->initialized = false; return noErr; }
+OSStatus resetUnit(void* self, AudioUnitScope, AudioUnitElement) { Plug* u = P(self); if (u->initialized) u->engine.reset(); return noErr; }
+
+struct TwoBuffers { UInt32 count; AudioBuffer b[2]; }; // an AudioBufferList with room for two
+
+OSStatus render(void* self, AudioUnitRenderActionFlags* ioFlags, const AudioTimeStamp* ts, UInt32 bus, UInt32 frames, AudioBufferList* io) {
+    Plug* u = P(self);
+    if (!u->initialized) return kAudioUnitErr_Uninitialized;
+    if (bus != 0) return kAudioUnitErr_InvalidElement;
+    if (!io || !ts) return kAudio_ParamError;
+    if (frames > u->maxFrames) return u->lastRenderError = kAudioUnitErr_TooManyFramesToProcess;
+    const UInt32 nin = u->channels[0], nout = u->channels[1]; if (io->mNumberBuffers != nout) return u->lastRenderError = kAudioUnitErr_FormatNotSupported;
+    const AudioUnitRenderActionFlags flags = ioFlags ? *ioFlags : 0;
+    os_unfair_lock_lock(&u->lock); u->notifyNow.assign(u->notifies.begin(), u->notifies.end()); os_unfair_lock_unlock(&u->lock);
+    for (auto& n : u->notifyNow) { AudioUnitRenderActionFlags f = flags | kAudioUnitRenderAction_PreRender; n.proc(n.user, &f, ts, bus, frames, io); }
+
+    TwoBuffers list{nin, {}}; for (UInt32 c = 0; c < nin; ++c) list.b[c] = {1, frames * 4, u->in[c].data()};
+    auto* pull = reinterpret_cast<AudioBufferList*>(&list); AudioUnitRenderActionFlags f = 0; OSStatus err = noErr;
+    if (u->callback.inputProc) err = u->callback.inputProc(u->callback.inputProcRefCon, &f, ts, 0, frames, pull);
+    else if (u->source.sourceAudioUnit) err = AudioUnitRender(u->source.sourceAudioUnit, &f, ts, u->source.sourceOutputNumber, frames, pull);
+    else err = kAudioUnitErr_NoConnection;
+    if (!err) {
+        float *in[2], *out[2];
+        for (UInt32 c = 0; c < 2; ++c) { const UInt32 k = std::min(c, nin - 1); in[c] = static_cast<float*>(list.b[k].mData); if (!in[c] || (f & kAudioUnitRenderAction_OutputIsSilence)) { in[c] = u->in[k].data(); std::fill_n(in[c], frames, 0.f); } }
+        for (UInt32 c = 0; c < 2; ++c) { out[c] = u->own[c].data(); if (c < nout) { auto& b = io->mBuffers[c]; if (b.mData) out[c] = static_cast<float*>(b.mData); else b.mData = out[c]; b.mNumberChannels = 1; b.mDataByteSize = frames * 4; } }
+#if defined(__SSE__)
+        const unsigned fp = _mm_getcsr(); _mm_setcsr(fp | 0x8040); // treat vanishingly small numbers as zero
+#elif defined(__aarch64__)
+        uint64_t fp; __asm__ volatile("mrs %0, fpcr" : "=r"(fp)); __asm__ volatile("msr fpcr, %0" :: "r"(fp | (1ull << 24)));
+#endif
+        u->engine.process(in[0], in[1], out[0], out[1], int(frames));
+#if defined(__SSE__)
+        _mm_setcsr(fp);
+#elif defined(__aarch64__)
+        __asm__ volatile("msr fpcr, %0" :: "r"(fp));
+#endif
+        if (ioFlags) *ioFlags &= ~AudioUnitRenderActionFlags(kAudioUnitRenderAction_OutputIsSilence);
+    } else u->lastRenderError = err;
+    for (auto& n : u->notifyNow) { AudioUnitRenderActionFlags g = flags | kAudioUnitRenderAction_PostRender; if (err) g |= kAudioUnitRenderAction_PostRenderError; n.proc(n.user, &g, ts, bus, frames, io); }
+    return err;
+}
+
+OSStatus openUnit(void* self, AudioComponentInstance inst) { Plug* u = P(self); u->self = inst; u->notifyNow.reserve(32); setPresent(u, 0, factoryPresets()[0].presetName); return noErr; }
+OSStatus closeUnit(void* self) { Plug* u = P(self); if (u->present.presetName) CFRelease(u->present.presetName); if (u->context) CFRelease(u->context); delete u; return noErr; }
+
+AudioComponentMethod lookup(SInt16 sel) {
+    #define M(f) reinterpret_cast<AudioComponentMethod>(reinterpret_cast<void*>(f))
+    switch (sel) {
+        case kAudioUnitInitializeSelect: return M(initialize);
+        case kAudioUnitUninitializeSelect: return M(uninitialize);
+        case kAudioUnitGetPropertyInfoSelect: return M(propertyInfo);
+        case kAudioUnitGetPropertySelect: return M(getProperty);
+        case kAudioUnitSetPropertySelect: return M(setProperty);
+        case kAudioUnitAddPropertyListenerSelect: return M(addListener);
+        case kAudioUnitRemovePropertyListenerSelect: return M(removeListener);
+        case kAudioUnitRemovePropertyListenerWithUserDataSelect: return M(removeListenerUser);
+        case kAudioUnitAddRenderNotifySelect: return M(addNotify);
+        case kAudioUnitRemoveRenderNotifySelect: return M(removeNotify);
+        case kAudioUnitGetParameterSelect: return M(getParameter);
+        case kAudioUnitSetParameterSelect: return M(setParameter);
+        case kAudioUnitScheduleParametersSelect: return M(scheduleParameters);
+        case kAudioUnitRenderSelect: return M(render);
+        case kAudioUnitResetSelect: return M(resetUnit);
+        default: return nullptr;
+    }
+    #undef M
+}
+} // namespace
+
+extern "C" __attribute__((visibility("default"))) void* LenteFactory(const AudioComponentDescription*) {
+    Plug* u = new (std::nothrow) Plug; if (!u) return nullptr;
+    u->iface.Open = openUnit; u->iface.Close = closeUnit; u->iface.Lookup = lookup; u->iface.reserved = nullptr; return u;
+}
+
+// ------------------------------------------------------------ the window
+// It talks to the plug-in only through the Audio Unit interface, as a host does.
+namespace {
+struct UnitHost final : ViewHost {
+    AudioUnit unit; explicit UnitHost(AudioUnit u) : unit(u) {}
+    AudioUnitParameter param(int id) const { return {unit, AudioUnitParameterID(id), kAudioUnitScope_Global, 0}; }
+    void gesture(int id, AudioUnitEventType t) { AudioUnitEvent e{}; e.mEventType = t; e.mArgument.mParameter = param(id); AUEventListenerNotify(nullptr, nullptr, &e); }
+    UiSnapshot ask() { UiSnapshot q{}; UInt32 n = sizeof q; AudioUnitGetProperty(unit, kLenteProp_Snapshot, kAudioUnitScope_Global, 0, &q, &n); return q; }
+    float viewGet(int id) override { float v = kParams[id].def; AudioUnitGetParameter(unit, AudioUnitParameterID(id), kAudioUnitScope_Global, 0, &v); return clampParam(id, v); }
+    void viewBegin(int id) override { gesture(id, kAudioUnitEvent_BeginParameterChangeGesture); }
+    void viewSet(int id, float v) override { AudioUnitParameter p = param(id); AUParameterSet(nullptr, nullptr, &p, clampParam(id, v), 0); }
+    void viewEnd(int id) override { gesture(id, kAudioUnitEvent_EndParameterChangeGesture); }
+    int viewPreset() override { return ask().preset; }
+    void viewLoadPreset(int n) override {
+        AUPreset p = factoryPresets()[n]; AudioUnitSetProperty(unit, kAudioUnitProperty_PresentPreset, kAudioUnitScope_Global, 0, &p, sizeof p);
+        AudioUnitParameter any{unit, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0}; AUParameterListenerNotify(nullptr, nullptr, &any);
+    }
+    void viewSnapshot(Snapshot& s) override { s = ask().s; }
+};
+} // namespace
+
+@interface LenteView_2 : NSView
+- (instancetype)initWithUnit:(AudioUnit)unit;
+@end
+@implementation LenteView_2 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; }
+- (instancetype)initWithUnit:(AudioUnit)unit {
+    if (!(self = [super initWithFrame:NSMakeRect(0, 0, View::kWidth, View::kHeight)])) return nil;
+    _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host); return self;
+}
+- (NSSize)intrinsicContentSize { return NSMakeSize(View::kWidth, View::kHeight); }
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isOpaque { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)e { return YES; }
+- (BOOL)acceptsFirstResponder { return NO; } // Logic keeps the keyboard
+- (void)dealloc { [_timer invalidate]; }
+- (double)pixels { return self.window ? self.window.backingScaleFactor : 1; }
+- (void)fit {
+    const double k = self.pixels; const int w = int(std::lround(self.bounds.size.width * k)), h = int(std::lround(self.bounds.size.height * k));
+    if (w > 0 && h > 0 && (w != _view->image().w || h != _view->image().h)) { _view->resize(w, h); [self step:0]; [self setNeedsDisplay:YES]; }
+}
+- (void)setFrameSize:(NSSize)s { [super setFrameSize:s]; if (_view && self.window) [self fit]; }
+- (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; if (self.window) [self fit]; }
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow]; [_timer invalidate]; _timer = nil; if (!self.window) { _view->up(); return; }
+    [self fit]; _last = CACurrentMediaTime(); __weak LenteView_2* weak = self;
+    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_2* s = weak; if (s) [s frame]; else [t invalidate]; }];
+    _timer.tolerance = .005; [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+}
+- (void)frame { const CFTimeInterval now = CACurrentMediaTime(), dt = now - _last; _last = now; if (!self.hiddenOrHasHiddenAncestor) [self step:std::min(.2, dt)]; }
+- (void)step:(double)dt { const double k = self.pixels; for (auto& r : _view->tick(dt)) [self setNeedsDisplayInRect:NSMakeRect(r.x0 / k, r.y0 / k, (r.x1 - r.x0) / k, (r.y1 - r.y0) / k)]; }
+- (void)drawRect:(NSRect)dirty {
+    const Canvas& c = _view->image(); if (!c.w) return;
+    const double k = self.pixels; CGContextRef g = NSGraphicsContext.currentContext.CGContext; static CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    // only the rows that changed, drawn upright in this top-down view
+    const int y0 = std::max(0, int(std::floor(NSMinY(dirty) * k))), y1 = std::min(c.h, int(std::ceil(NSMaxY(dirty) * k))); if (y1 <= y0) return;
+    CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(&c.px[size_t(y0) * size_t(c.w)]), CFIndex(y1 - y0) * c.w * 4); CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
+    CGImageRef image = CGImageCreate(size_t(c.w), size_t(y1 - y0), 8, 32, size_t(c.w) * 4, space, CGBitmapInfo(kCGBitmapByteOrder32Little) | CGBitmapInfo(kCGImageAlphaNoneSkipFirst), from, nullptr, false, kCGRenderingIntentDefault);
+    CGContextSaveGState(g); CGContextSetInterpolationQuality(g, kCGInterpolationNone); CGContextTranslateCTM(g, 0, y1 / k); CGContextScaleCTM(g, 1, -1); CGContextDrawImage(g, CGRectMake(0, 0, c.w / k, (y1 - y0) / k), image); CGContextRestoreGState(g);
+    CGImageRelease(image); CGDataProviderRelease(from); CFRelease(data);
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas]; if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveAlways | NSTrackingInVisibleRect owner:self userInfo:nil]; [self addTrackingArea:_area];
+}
+- (NSPoint)at:(NSEvent*)e { const NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; const double k = self.pixels; return NSMakePoint(p.x * k, p.y * k); }
+- (void)mouseDown:(NSEvent*)e { const NSPoint p = [self at:e]; _view->down(int(p.x), int(p.y), e.clickCount == 2, (e.modifierFlags & NSEventModifierFlagOption) != 0); [self step:0]; }
+- (void)mouseDragged:(NSEvent*)e { const NSPoint p = [self at:e]; _view->move(int(p.x), int(p.y), (e.modifierFlags & NSEventModifierFlagShift) != 0); [self step:0]; }
+- (void)mouseMoved:(NSEvent*)e { const NSPoint p = [self at:e]; _view->move(int(p.x), int(p.y), false); }
+- (void)mouseUp:(NSEvent*)e { _view->up(); }
+- (void)scrollWheel:(NSEvent*)e {
+    const NSPoint p = [self at:e]; const double n = e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? .1 : 1) * (e.directionInvertedFromDevice ? -1 : 1);
+    if (n == 0 || !_view->wheel(int(p.x), int(p.y), n, (e.modifierFlags & NSEventModifierFlagShift) != 0)) [super scrollWheel:e];
+}
+@end
+
+@implementation LenteViewFactory_2
+- (unsigned)interfaceVersion { return 0; }
+- (NSString*)description { return @"Lente"; }
+- (NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)size { return [[LenteView_2 alloc] initWithUnit:unit]; }
+@end

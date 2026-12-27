@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>Lente</string>
+  <key>CFBundleIdentifier</key><string>lv.davis.lente</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Lente</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>2.0.0</string>
+  <key>CFBundleVersion</key><string>2.0.0</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>AudioComponents</key><array><dict>
+    <key>type</key><string>aufx</string>
+    <key>subtype</key><string>Lent</string>
+    <key>manufacturer</key><string>Dvis</string>
+    <key>name</key><string>Dāvis: Lente</string>
+    <key>description</key><string>Tape saturation, wow and flutter</string>
+    <key>version</key><integer>131072</integer>
+    <key>factoryFunction</key><string>LenteFactory</string>
+    <key>sandboxSafe</key><true/>
+    <key>tags</key><array><string>Effects</string><string>Distortion</string></array>
+  </dict></array>
+</dict></plist>
