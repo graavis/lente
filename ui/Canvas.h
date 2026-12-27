@@ -80,20 +80,29 @@ public:
             return (u >= l * ch ? std::fabs(l - rad) : std::hypot(u - ex, v - ey)) - hw; }, [=](float, float) { return c; });
     }
     // A smooth line through y values at even steps; overlapping pieces are merged first, so a see-through colour stays even.
-    void curve(float x0, float step, const float* y, int n, float width, Color c, float soft = 0) {
+    // a line through evenly spaced points; with a glow, that is drawn in the same pass, because finding the distance is the slow part
+    void curve(float x0, float step, const float* y, int n, float width, Color c, float glow = 0, Color glowColor = {}) {
         if (n < 2) return;
-        const float hw = width / 2; float lo = y[0], hi = y[0]; for (int i = 1; i < n; ++i) { lo = std::min(lo, y[i]); hi = std::max(hi, y[i]); }
-        const int reach = int(std::ceil((hw + soft) / step)) + 1; const float far = hw + soft + 1;
+        const float hw = width / 2, all = hw + glow; float lo = y[0], hi = y[0]; for (int i = 1; i < n; ++i) { lo = std::min(lo, y[i]); hi = std::max(hi, y[i]); }
+        const int reach = int(std::ceil(all / step)) + 1; const float far = all + 1;
         std::vector<float> top(size_t(n), 1e9f), low(size_t(n), -1e9f); // how high and low the line goes near each step, to skip empty pixels
         for (int i = 0; i < n; ++i) for (int k = std::max(0, i - reach); k <= std::min(n - 1, i + reach + 1); ++k) { top[size_t(i)] = std::min(top[size_t(i)], y[k]); low[size_t(i)] = std::max(low[size_t(i)], y[k]); }
-        draw({x0 - hw, lo - hw, step * float(n - 1) + width, hi - lo + width}, [&](float px_, float py) {
+        auto distance = [&](float px_, float py) {
             const int m = std::min(n - 1, std::max(0, int((px_ - x0) / step))); if (py < top[size_t(m)] - far || py > low[size_t(m)] + far) return 1e6f;
             float best = 1e9f;
             for (int i = std::max(0, m - reach); i <= std::min(n - 2, m + reach); ++i) {
                 const float ax = x0 + step * float(i), dy = y[i + 1] - y[i], qx = px_ - ax, qy = py - y[i], t = std::min(1.f, std::max(0.f, (qx * step + qy * dy) / (step * step + dy * dy)));
                 const float ex = qx - t * step, ey = qy - t * dy; best = std::min(best, ex * ex + ey * ey);
             }
-            return std::sqrt(best) - hw; }, [&](float, float) { return c; }, soft);
+            return std::sqrt(best) - hw;
+        };
+        const Rect box{x0 - hw, lo - hw, step * float(n - 1) + width, hi - lo + width}; if (glow <= 0) { draw(box, distance, [&](float, float) { return c; }); return; }
+        IRect r = pixels({box.x - glow - 1, box.y - glow - 1, box.w + 2 * glow + 2, box.h + 2 * glow + 2}); r = {std::max(r.x0, clip.x0), std::max(r.y0, clip.y0), std::min(r.x1, clip.x1), std::min(r.y1, clip.y1)};
+        for (int yy = r.y0; yy < r.y1; ++yy) for (int xx = r.x0; xx < r.x1; ++xx) {
+            const float d = distance((float(xx) + .5f) / scale, (float(yy) + .5f) / scale); if (d >= glow) continue;
+            uint32_t& p = px[size_t(yy) * size_t(w) + size_t(xx)]; float g = std::min(1.f, 1 - d / glow); g = g * g * (3 - 2 * g); blend(p, glowColor, g * glowColor.a);
+            const float k = std::min(1.f, .5f - d * scale); if (k > 0) blend(p, c, k * c.a);
+        }
     }
     enum Align { Left, Center, Right };
     float textWidth(const Font& f, float size, const std::string& s) const {

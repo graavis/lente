@@ -34,6 +34,7 @@ public:
     const std::vector<IRect>& tick(double dt) {
         dirty_.clear(); if (!front_.w) return dirty_;
         Snapshot s; host_.viewSnapshot(s);
+        idle_ = s.blocks == blocks_ ? idle_ + dt : 0; blocks_ = s.blocks; if (idle_ > .4) { s.awake = false; s.level = 0; } // the host has stopped sending audio
         level_ = s.level > level_ ? s.level : level_ + (s.level - level_) * float(std::min(1., dt * 6));
         const bool run = s.awake && (s.tapeSpeed > 0 || moving_); moving_ = s.awake && s.tapeSpeed > 0;
         if (menu_) all_ = true; // the list lies over everything
@@ -147,17 +148,18 @@ private:
             const float d = std::hypot(px - x, py - kReelY), a = std::atan2(py - kReelY, px - x); // rings of tape, and light that falls across them
             const float wind = .5f + .5f * std::sin(d * 1.9f + 3 * std::sin(d * .23f)), sheen = std::pow(std::fabs(std::cos(a + .95f)), 14.f);
             return mixColor(mixColor(rgb(0x4a2734), rgb(0x643641), wind), rgb(0xa9757c), sheen * .55f + (d > r - 1.6f ? .5f : 0)); });
+        c.circle(x, kReelY, 31, rgb(0xdfe4f3)); c.circle(x, kReelY, 29.5f, rgb(0xf4f6fc)); c.circle(x, kReelY, 20.5f, rgb(0x0f1230)); // the hub
     }
 
     // ---- the parts that move
     void paintHub(float x, float a) {
-        Canvas& c = front_; c.circle(x, kReelY, 31, rgb(0xdfe4f3)); c.circle(x, kReelY, 29.5f, rgb(0xf4f6fc)); c.circle(x, kReelY, 20.5f, rgb(0x0f1230));
+        Canvas& c = front_; // the disc under it is in paintBack
         for (int i = 0; i < 6; ++i) { const float t = a + float(i) * float(kPi) / 3, k = std::cos(t), s = std::sin(t); c.line(x + k * 14.5f, kReelY + s * 14.5f, x + k * 21, kReelY + s * 21, 5, rgb(0xeef1f9)); }
         for (int i = 0; i < 3; ++i) { const float t = a + .42f + float(i) * float(kPi) * 2 / 3; c.circle(x + std::cos(t) * 25.4f, kReelY + std::sin(t) * 25.4f, 2.4f, rgb(0xff5a4b)); }
     }
     void paintTrace() {
         float y[kTrace]; for (int i = 0; i < kTrace; ++i) { const float edge = std::min(1.f, std::min(float(i), float(kTrace - 1 - i)) / 10); y[i] = 162 - std::max(-56.f, std::min(56.f, trace_[i] * .8f)) * edge * edge * (3 - 2 * edge); }
-        front_.curve(262, 3, y, kTrace, 5, rgb(0x5ff0d4, .28f), 7); front_.curve(262, 3, y, kTrace, 2.6f, rgb(0x73f3da));
+        front_.curve(262, 3, y, kTrace, 2.6f, rgb(0x73f3da), 5.2f, rgb(0x5ff0d4, .28f));
         const long n = std::lround(cents_); front_.text(bold(), 15.5f, 430, 100, (n > 0 ? "+" : n < 0 ? "\u2212" : "") + std::to_string(std::labs(n)) + " cents", rgb(0xd9fff5));
     }
     void paintLevel() { for (int i = 0; i < 28; ++i) front_.rounded({291 + float(i) * 9.9f, 241, 8, 4}, 2, i < lit_ ? i > 23 ? rgb(0xff8a70) : rgb(0x73f3da) : rgb(0x343a70)); }
@@ -185,7 +187,7 @@ private:
 
     ViewHost& host_; Canvas back_, front_; std::vector<IRect> dirty_; bool all_ = true, menu_ = false, moving_ = false;
     float shown_[kNumKnobs], trace_[kTrace], cents_ = 0, level_ = 0, angle_ = .3f; int lit_ = -1, preset_ = -2, speed_ = -1, stop_ = -1, hover_ = -1;
-    int drag_ = -1, lastY_ = 0; double at_ = 0;
+    int drag_ = -1, lastY_ = 0; double at_ = 0, idle_ = 0; uint32_t blocks_ = 0;
 };
 
 } // namespace lente

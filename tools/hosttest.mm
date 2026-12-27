@@ -53,7 +53,8 @@ int main(int argc, char** argv) { @autoreleasepool {
     NSView* view = [(id<AUCocoaUIBase>)[cls new] uiViewForAudioUnit:au withSize:NSMakeSize(860, 548)]; if (!view) { puts("FAIL no view"); return 1; }
     NSWindow* win = [[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; win.contentView = view; [win orderFrontRegardless];
     AUPreset p3 = *(const AUPreset*)CFArrayGetValueAtIndex(pr, 3); OK(AudioUnitSetProperty(au, kAudioUnitProperty_PresentPreset, 0, 0, &p3, sizeof p3)); spin(.5, au);
-    const clock_t c0 = clock(); spin(6, nil); printf("     the window uses %.1f%% of one core at rest\n", double(clock() - c0) / CLOCKS_PER_SEC / 6 * 100); spin(6, au);
+    spin(1, nil); const clock_t c0 = clock(); spin(3, nil); printf("     the window uses %.1f%% of one core with audio stopped\n", double(clock() - c0) / CLOCKS_PER_SEC / 3 * 100);
+    const clock_t c1 = clock(); spin(6, au); printf("     and with the audio engine, %.1f%% while playing\n", double(clock() - c1) / CLOCKS_PER_SEC / 6 * 100);
     auto mouse = [&](NSEventType t, double x, double y, int clicks) { return [NSEvent mouseEventWithType:t location:NSMakePoint(x, 548 - y) modifierFlags:0 timestamp:0 windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1]; };
     [view mouseDown:mouse(NSEventTypeLeftMouseDown, 94, 352, 1)]; [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, 94, 300, 1)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 94, 300, 1)]; expect(get(au, lente::P_DRIVE) > 12, "dragging a knob turns it");
     [view mouseDown:mouse(NSEventTypeLeftMouseDown, 94, 352, 2)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 94, 352, 2)]; expect(get(au, lente::P_DRIVE) == 6, "double click resets it");

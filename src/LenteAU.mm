@@ -168,7 +168,7 @@ OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_ContextName: *(CFStringRef*)out = u->context; if (u->context) CFRetain(u->context); break;
         case kAudioUnitProperty_BypassEffect: *(UInt32*)out = u->engine.bypass(); break;
         case kAudioUnitProperty_OfflineRender: *(UInt32*)out = u->offline; break;
-        case kAudioUnitProperty_InPlaceProcessing: *(UInt32*)out = 1; break;
+        case kAudioUnitProperty_InPlaceProcessing: *(UInt32*)out = 0; break;
         case kAudioUnitProperty_CocoaUI: { auto* v = (AudioUnitCocoaViewInfo*)out; v->mCocoaAUViewBundleLocation = (CFURLRef)CFBridgingRetain([NSBundle bundleForClass:[LenteViewFactory_2 class]].bundleURL); v->mCocoaAUViewClass[0] = CFSTR("LenteViewFactory_2"); break; }
         case kLenteProp_Snapshot: { auto* s = (UiSnapshot*)out; u->engine.snapshot(s->s); s->preset = u->present.presetNumber; break; }
         default: return kAudioUnitErr_InvalidProperty;
@@ -365,19 +365,24 @@ struct UnitHost final : ViewHost {
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; [_timer invalidate]; _timer = nil; if (!self.window) { _view->up(); return; }
     [self fit]; _last = CACurrentMediaTime(); __weak LenteView_2* weak = self;
-    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_2* s = weak; if (s) [s frame]; else [t invalidate]; }];
+    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_2* s = weak; if (s) [s nextFrame]; else [t invalidate]; }];
     _timer.tolerance = .005; [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
-- (void)frame { const CFTimeInterval now = CACurrentMediaTime(), dt = now - _last; _last = now; if (!self.hiddenOrHasHiddenAncestor) [self step:std::min(.2, dt)]; }
+- (void)nextFrame { const CFTimeInterval now = CACurrentMediaTime(), dt = now - _last; _last = now; if (!self.hiddenOrHasHiddenAncestor) [self step:std::min(.2, dt)]; }
 - (void)step:(double)dt { const double k = self.pixels; for (auto& r : _view->tick(dt)) [self setNeedsDisplayInRect:NSMakeRect(r.x0 / k, r.y0 / k, (r.x1 - r.x0) / k, (r.y1 - r.y0) / k)]; }
 - (void)drawRect:(NSRect)dirty {
-    const Canvas& c = _view->image(); if (!c.w) return;
-    const double k = self.pixels; CGContextRef g = NSGraphicsContext.currentContext.CGContext; static CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    // only the rows that changed, drawn upright in this top-down view
-    const int y0 = std::max(0, int(std::floor(NSMinY(dirty) * k))), y1 = std::min(c.h, int(std::ceil(NSMaxY(dirty) * k))); if (y1 <= y0) return;
-    CFDataRef data = CFDataCreate(nullptr, reinterpret_cast<const UInt8*>(&c.px[size_t(y0) * size_t(c.w)]), CFIndex(y1 - y0) * c.w * 4); CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
-    CGImageRef image = CGImageCreate(size_t(c.w), size_t(y1 - y0), 8, 32, size_t(c.w) * 4, space, CGBitmapInfo(kCGBitmapByteOrder32Little) | CGBitmapInfo(kCGImageAlphaNoneSkipFirst), from, nullptr, false, kCGRenderingIntentDefault);
-    CGContextSaveGState(g); CGContextSetInterpolationQuality(g, kCGInterpolationNone); CGContextTranslateCTM(g, 0, y1 / k); CGContextScaleCTM(g, 1, -1); CGContextDrawImage(g, CGRectMake(0, 0, c.w / k, (y1 - y0) / k), image); CGContextRestoreGState(g);
+    if (!_view->image().w) return;
+    // only the parts that changed, drawn upright in this top-down view
+    const NSRect* rects; NSInteger count; [self getRectsBeingDrawn:&rects count:&count]; for (NSInteger i = 0; i < count; ++i) [self paintPart:rects[i]];
+}
+- (void)paintPart:(NSRect)part {
+    const Canvas& c = _view->image(); const double k = self.pixels; CGContextRef g = NSGraphicsContext.currentContext.CGContext; static CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    const int x0 = std::max(0, int(std::floor(NSMinX(part) * k))), x1 = std::min(c.w, int(std::ceil(NSMaxX(part) * k))), w = x1 - x0, y0 = std::max(0, int(std::floor(NSMinY(part) * k))), y1 = std::min(c.h, int(std::ceil(NSMaxY(part) * k))), h = y1 - y0; if (w <= 0 || h <= 0) return;
+    CFMutableDataRef data = CFDataCreateMutable(nullptr, 0); CFDataSetLength(data, CFIndex(w) * h * 4); auto* to = reinterpret_cast<uint32_t*>(CFDataGetMutableBytePtr(data));
+    for (int y = 0; y < h; ++y) std::copy_n(&c.px[size_t(y0 + y) * size_t(c.w) + size_t(x0)], w, to + size_t(y) * size_t(w));
+    CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
+    CGImageRef image = CGImageCreate(size_t(w), size_t(h), 8, 32, size_t(w) * 4, space, CGBitmapInfo(kCGBitmapByteOrder32Little) | CGBitmapInfo(kCGImageAlphaNoneSkipFirst), from, nullptr, false, kCGRenderingIntentDefault);
+    CGContextSaveGState(g); CGContextSetInterpolationQuality(g, kCGInterpolationNone); CGContextTranslateCTM(g, x0 / k, y1 / k); CGContextScaleCTM(g, 1, -1); CGContextDrawImage(g, CGRectMake(0, 0, w / k, h / k), image); CGContextRestoreGState(g);
     CGImageRelease(image); CGDataProviderRelease(from); CFRelease(data);
 }
 - (void)updateTrackingAreas {

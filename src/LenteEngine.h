@@ -15,7 +15,7 @@ namespace lente {
 
 static const double kPi = 3.14159265358979323846;
 
-struct Snapshot { float cents, level, tapeSpeed; bool awake; }; // what the window shows
+struct Snapshot { float cents, level, tapeSpeed; bool awake; uint32_t blocks; }; // what the window shows; blocks counts the calls to process
 
 // ------------------------------------------------------------ building blocks
 struct Rng { // xorshift, one per use so that nothing depends on call order elsewhere
@@ -97,7 +97,7 @@ public:
     static int latencyFor(double sr) { return int(.0177 * sr); }
     int latency() const { return latency_; }
     static double tailSeconds() { return 2; }
-    void snapshot(Snapshot& s) const { s.cents = uiCents_; s.level = uiLevel_; s.tapeSpeed = uiSpeed_; s.awake = uiAwake_; }
+    void snapshot(Snapshot& s) const { s.cents = uiCents_; s.level = uiLevel_; s.tapeSpeed = uiSpeed_; s.awake = uiAwake_; s.blocks = uiBlocks_; }
 
     // Allocates. Everything after this is safe on an audio thread.
     void prepare(double sr) {
@@ -124,6 +124,7 @@ public:
 
     // In place is fine. Any number of samples.
     void process(const float* inL, const float* inR, float* outL, float* outR, int n) {
+        ++uiBlocks_;
         while (n > 0) {
             const int m = std::min(n, kBlock); block(inL, inR, outL, outR, m);
             inL += m; inR += m; outL += m; outR += m; n -= m;
@@ -314,7 +315,7 @@ private:
     static const int kTaps = 16, kPhases = 512;
 
     std::atomic<float> p_[kNumParams]; std::atomic<bool> bypass_{false};
-    std::atomic<float> uiCents_{0}, uiLevel_{0}, uiSpeed_{1}; std::atomic<bool> uiAwake_{false};
+    std::atomic<float> uiCents_{0}, uiLevel_{0}, uiSpeed_{1}; std::atomic<bool> uiAwake_{false}; std::atomic<uint32_t> uiBlocks_{0};
     double sr_ = 48000, base_ = 800; int latency_ = 849, stages_ = 3; bool first_ = true, awake_ = true; double quiet_ = 0;
     HalfBand os_[3]; Biquad shelf_, unshelf_, tilt_, hp_, bump_, lp_, air_, wearHp_, wearLp_;
     std::vector<float> tape_[2], dry_[2], sinc_; size_t mask_ = 0, write_ = 0;
