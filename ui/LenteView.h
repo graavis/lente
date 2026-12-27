@@ -39,6 +39,7 @@ public:
     // at 30, 20 or 15 frames a second instead, so that it never takes more than about a tenth of a processor core.
     double interval() const { return kFrame * slow_; }
     void spent(double seconds) {
+        if (menu_) return; // a new highlighted row repaints everything, which says nothing about the moving picture
         cost_ += (seconds - cost_) * .05; const double need = cost_ * 10 / kFrame; // in frames
         if (need > slow_ && slow_ < 4) ++slow_; else if (slow_ > fastest_ && need < (slow_ - 1) * .7) --slow_;
     }
