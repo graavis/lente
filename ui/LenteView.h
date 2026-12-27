@@ -23,7 +23,8 @@ public:
     static constexpr double kFrame = 1 / 60.; // seconds between animation steps, at best
 
     explicit View(ViewHost& h, int fastest = 1) : host_(h), fastest_(fastest), slow_(fastest) { // fastest: 1 for 60 frames a second, 2 for 30
-        for (float& t : trace_) t = 0; for (float& s : shown_) s = -1e9f; }
+        std::fill_n(trace_, kPoints, 0.f); std::fill_n(shown_, kNumKnobs, -1e9f);
+    }
 
     void resize(int pw, int ph) {
         const float s = std::min(float(pw) / kWidth, float(ph) / kHeight); back_.resize(pw, ph, s); front_.resize(pw, ph, s);
