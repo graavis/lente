@@ -3,6 +3,7 @@
 //   hosttest <Lente.vst3> save <file>                saves settings, for another version to open with check
 //   hosttest <Lente.vst3> window <seconds>           opens the window, plays through it and works the mouse
 #include "../src/LenteEngine.h"
+#include "hostdesk.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
@@ -18,7 +19,6 @@
 #include <atomic>
 #include <fstream>
 #include <thread>
-#include <windows.h>
 using namespace Steinberg; using namespace Steinberg::Vst;
 
 static int failures = 0;
@@ -76,32 +76,22 @@ static int save(Rig& g, const char* file) {
     std::ofstream(file, std::ios::binary).write(s.data(), std::streamsize(s.size())); return s.size() == 72 ? 0 : 1;
 }
 
-struct Frame : IPlugFrame {
-    HWND top = nullptr;
-    tresult PLUGIN_API resizeView(IPlugView* v, ViewRect* r) override { RECT q{0, 0, r->getWidth(), r->getHeight()}; AdjustWindowRect(&q, WS_OVERLAPPEDWINDOW, FALSE); SetWindowPos(top, nullptr, 0, 0, q.right - q.left, q.bottom - q.top, SWP_NOMOVE | SWP_NOZORDER); return v->onSize(r); }
-    tresult PLUGIN_API queryInterface(const TUID, void** o) override { *o = nullptr; return kNoInterface; } uint32 PLUGIN_API addRef() override { return 1; } uint32 PLUGIN_API release() override { return 1; }
-};
-static void pump(double s) { const ULONGLONG end = GetTickCount64() + ULONGLONG(s * 1000); MSG m; while (GetTickCount64() < end) { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } Sleep(2); } }
-static double cpu() { FILETIME a, b, k, u; GetThreadTimes(GetCurrentThread(), &a, &b, &k, &u); auto f = [](FILETIME t) { return double(ULONGLONG(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 1e7; }; return f(k) + f(u); }
-
 static int window(Rig& g, double seconds) {
-    OleInitialize(nullptr); WNDCLASSW c{}; c.lpfnWndProc = DefWindowProcW; c.hInstance = GetModuleHandleW(nullptr); c.lpszClassName = L"LenteTestHost"; RegisterClassW(&c);
-    g.active(true); std::atomic<bool> run{true}; std::thread audio([&] { while (run) { g.block(); Sleep(10); } });
+    Desk desk; g.active(true); std::atomic<bool> run{true}; std::thread audio([&] { while (run) { g.block(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); } });
     for (int round = 0; round < 2; ++round) {
-        Frame f; IPtr<IPlugView> v = owned(g.ctl->createView(ViewType::kEditor)); ViewRect r; v->getSize(&r); RECT q{0, 0, r.getWidth(), r.getHeight()}; AdjustWindowRect(&q, WS_OVERLAPPEDWINDOW, FALSE);
-        f.top = CreateWindowW(c.lpszClassName, L"Lente test host", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE, 0, 0, q.right - q.left, q.bottom - q.top, nullptr, nullptr, c.hInstance, nullptr); v->setFrame(&f);
-        expect(v->attached(f.top, kPlatformTypeHWND) == kResultTrue, "window opens"); HWND w = GetWindow(f.top, GW_CHILD); const double k = r.getWidth() / 860.;
-        auto at = [&](int x, int y) { return MAKELPARAM(int(x * k), int(y * k)); };
+        IPtr<IPlugView> v = owned(g.ctl->createView(ViewType::kEditor)); ViewRect r; v->getSize(&r); desk.open(r.getWidth(), r.getHeight()); v->setFrame(&desk);
+        expect(v->attached(desk.top(), Desk::kType) == kResultTrue, "window opens"); desk.find(); v->getSize(&r); const double k = r.getWidth() / 860.;
+        auto down = [&](int x, int y, bool twice = false) { desk.down(int(x * k), int(y * k), twice); }; auto drag = [&](int x, int y) { desk.drag(int(x * k), int(y * k)); }; auto up = [&](int x, int y) { desk.up(int(x * k), int(y * k)); }; auto click = [&](int x, int y) { down(x, y); up(x, y); };
         if (!round) {
-            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(254, 363)); SendMessageW(w, WM_MOUSEMOVE, MK_LBUTTON, at(254, 311)); SendMessageW(w, WM_LBUTTONUP, 0, at(254, 311)); expect(g.get(lente::P_WOW) > 45, "dragging a knob turns it");
-            SendMessageW(w, WM_LBUTTONDBLCLK, MK_LBUTTON, at(254, 363)); SendMessageW(w, WM_LBUTTONUP, 0, at(254, 363)); expect(std::fabs(g.get(lente::P_WOW) - 25) < .01, "double click resets it");
-            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(430, 38)); SendMessageW(w, WM_LBUTTONUP, 0, at(430, 38)); pump(.2); SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(430, 154)); SendMessageW(w, WM_LBUTTONUP, 0, at(430, 154)); expect(std::fabs(g.get(lente::P_WOW) - 58) < .01 && g.get(lente::P_SPEED) == 1, "the preset list loads Warped Keys");
-            for (int want : {1, 0}) { SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(430, 264)); SendMessageW(w, WM_LBUTTONUP, 0, at(430, 264)); expect(g.get(lente::P_STOP) == want, want ? "the tape stop button stops" : "and starts again"); pump(1.5); }
-            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(326, 454)); SendMessageW(w, WM_LBUTTONUP, 0, at(326, 454)); expect(g.get(lente::P_WOWSYNC) == 1, "Sync turns on"); SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(490, 264)); SendMessageW(w, WM_LBUTTONUP, 0, at(490, 264)); pump(.2); SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(480, 386)); SendMessageW(w, WM_LBUTTONUP, 0, at(480, 386)); expect(g.get(lente::P_STOPLEN) == 3, "the list sets the tape stop to 1 bar");
-            const double c0 = cpu(); pump(seconds); printf("     the window uses %.1f%% of one core\n", (cpu() - c0) / seconds * 100);
-            ViewRect big(0, 0, 1290, 600); v->checkSizeConstraint(&big); expect(big.getWidth() == 1290 && big.getHeight() == 822, "resizing keeps the proportions"); f.resizeView(v, &big);
+            down(254, 363); drag(254, 311); up(254, 311); expect(g.get(lente::P_WOW) > 45, "dragging a knob turns it");
+            down(254, 363, true); up(254, 363); expect(std::fabs(g.get(lente::P_WOW) - 25) < .01, "double click resets it");
+            click(430, 38); desk.pump(.2); click(430, 154); expect(std::fabs(g.get(lente::P_WOW) - 58) < .01 && g.get(lente::P_SPEED) == 1, "the preset list loads Warped Keys");
+            for (int want : {1, 0}) { click(430, 264); expect(g.get(lente::P_STOP) == want, want ? "the tape stop button stops" : "and starts again"); desk.pump(1.5); }
+            click(326, 454); expect(g.get(lente::P_WOWSYNC) == 1, "Sync turns on"); click(490, 264); desk.pump(.2); click(480, 386); expect(g.get(lente::P_STOPLEN) == 3, "the list sets the tape stop to 1 bar");
+            const double c0 = desk.cpu(); desk.pump(seconds); printf("     the window uses %.1f%% of one core\n", (desk.cpu() - c0) / seconds * 100);
+            ViewRect big(0, 0, 1290, 600); v->checkSizeConstraint(&big); expect(big.getWidth() == 1290 && big.getHeight() == 822, "resizing keeps the proportions"); desk.resizeView(v, &big);
         }
-        pump(1.5); v->removed(); v->setFrame(nullptr); v = nullptr; DestroyWindow(f.top); pump(.1);
+        desk.pump(1.5); v->removed(); v->setFrame(nullptr); v = nullptr; desk.close(); desk.pump(.1);
     }
     run = false; audio.join(); g.active(false); expect(begins == ends && edits > 0, "every begin has an end"); return failures;
 }

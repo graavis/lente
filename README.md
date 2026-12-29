@@ -19,19 +19,20 @@ Double-click a knob to reset it, or hold Shift while dragging for fine control.
 
 ## Install
 
-| | Mac | Windows |
-|---|---|---|
-| Download | [Lente-2.2.0.pkg](../../raw/main/downloads/Lente-2.2.0.pkg) | [Lente-2.2.0-Windows.zip](../../raw/main/downloads/Lente-2.2.0-Windows.zip) |
-| Format | Audio Unit | VST®3 |
-| Works in | Music apps that load Audio Units, such as Logic Pro, GarageBand, Ableton Live, REAPER and Studio One | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio |
-| Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 |
+| | Mac | Windows | Linux |
+|---|---|---|---|
+| Download | [Lente-2.2.0.pkg](../../raw/main/downloads/Lente-2.2.0.pkg) | [Lente-2.2.0-Windows.zip](../../raw/main/downloads/Lente-2.2.0-Windows.zip) | [Lente-2.2.0-Linux.tar.gz](../../raw/main/downloads/Lente-2.2.0-Linux.tar.gz) |
+| Format | Audio Unit | VST®3 | VST®3 |
+| Works in | Music apps that load Audio Units, such as Logic Pro, GarageBand, Ableton Live, REAPER and Studio One | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio | 64-bit music apps that load VST3, such as REAPER, Bitwig Studio and Ardour |
+| Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 | A 64-bit Intel or AMD computer and glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 or Fedora 36 |
 
 <img src="docs/vst-compatible-logo.png" alt="VST Compatible" width="110">
 
-The installers are not signed, so your computer will warn you the first time.
+The Mac and Windows installers are not signed, so your computer will warn you the first time.
 
 - **Mac:** close your music app and open the `.pkg`. If macOS blocks it, go to System Settings > Privacy & Security and choose Open Anyway. In Logic, Lente is then under Audio FX > Audio Units > Dāvis.
 - **Windows:** close your music app, unzip, and open the `.exe`. If Windows says it protected your PC, choose More info, then Run anyway. Lente is then under Distortion.
+- **Linux:** close your music app and unpack the download. In a terminal in that folder, run `./install.sh`. It puts Lente in `~/.vst3` and needs no administrator rights. `./install.sh remove` takes it out again.
 
 Updating? Install over the old version. The new one takes its place, and your projects open with the same settings and the same sound.
 
@@ -43,7 +44,7 @@ Lente adds about 18 ms of delay, because the pitch wobble needs room to move. Mu
 
 ## What has been tested
 
-Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, [by GitHub](../../actions). Each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
+Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, and on Ubuntu 22.04 and 24.04, [by GitHub](../../actions). On Windows and Mac, each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). On Linux, which 2.0.0 did not have, it makes a REAPER project and opens it again. It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
 
 The other music apps in the table load the same formats but are not part of these tests. If Lente misbehaves in yours, please [open an issue](../../issues).
 
@@ -65,6 +66,8 @@ Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop
 
 **Windows**, cross-compiled on Linux: see the top of [`win/build.sh`](win/build.sh) for what it needs.
 
+**Linux:** see the top of [`linux/build.sh`](linux/build.sh).
+
 ## Where things are
 
 | Folder | What is in it |
@@ -72,7 +75,9 @@ Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop
 | `downloads/` | The installers |
 | `src/` | Sound engine, controls, presets, Audio Unit wrapper |
 | `ui/` | The window, drawn in plain C++ |
-| `win/` | VST3 wrapper, Windows window and installer |
+| `vst3/` | VST3 wrapper for Windows and Linux, and its test host |
+| `win/` | Windows window and installer |
+| `linux/` | Linux window and installer |
 | `pkg/` | Mac installer files |
 | `tools/` | Offline renderer, window painter, test host, font cutter |
 
@@ -84,7 +89,7 @@ These parts are not covered by it and keep their own terms:
 
 - **Typeface** (`ui/FontData.h`): Montserrat, cut down to the letters in use, under the [SIL Open Font License](pkg/FONT-LICENSE.txt).
 - **`third_party/stb_truetype.h`** by Sean Barrett: public domain or MIT.
-- **Parts inside the Windows installer:** Steinberg's VST 3 SDK and the mingw-w64 runtime. See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+- **Parts inside the Windows and Linux versions:** Steinberg's VST 3 SDK and the compiler's runtime (mingw-w64 on Windows). See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 - **The VST Compatible logo**, which belongs to Steinberg.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH. Lente is not affiliated with or endorsed by Apple, Steinberg or Microsoft.

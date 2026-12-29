@@ -1,4 +1,4 @@
-#include "LenteUpdates.h"
+#include "../vst3/LenteUpdates.h"
 #include "../src/Version.h"
 #include <cstdio>
 #include <cstring>

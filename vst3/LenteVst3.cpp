@@ -1,4 +1,4 @@
-// Lente for Windows: a VST3 effect around the same engine and window as the Mac version.
+// Lente for Windows and Linux: a VST3 effect around the same engine and window as the Mac version.
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h" // must come before other SDK headers
 #include "public.sdk/source/common/pluginview.h"
 #include "public.sdk/source/main/pluginfactory.h"
@@ -11,7 +11,10 @@
 #include "LenteWindow.h"
 #include "../src/Version.h"
 #include <charconv>
+#include <cstring>
 #include <memory>
+#include <string>
+#include <vector>
 #include <xmmintrin.h>
 
 using namespace Steinberg;
@@ -23,9 +26,33 @@ namespace {
 // Never change these: songs refer to them. Sound parameters use their place in ParamIndex.
 const FUID kLenteUID(0x6E1C5A37, 0x0B9D4F62, 0x9C3E7D18, 0x4C656E74);
 const ParamID kBypassParam = 100;
+#if SMTG_OS_WINDOWS
+const FIDString kWindowType = kPlatformTypeHWND;
+#else
+const FIDString kWindowType = kPlatformTypeX11EmbedWindowID;
+#endif
 const uint32 kStateMagic = 0x4C4E5431; // "LNT1", then the number of values, the values, bypass and preset: the same as in 1.x
 
-void toHost(const char* utf8, String128 out) { out[0] = 0; MultiByteToWideChar(CP_UTF8, 0, utf8, -1, reinterpret_cast<wchar_t*>(out), 128); out[127] = 0; }
+// Between Lente's UTF-8 and the host's UTF-16, for the plain letters and signs that controls use.
+void toHost(const char* utf8, String128 out) {
+    int n = 0;
+    for (auto* s = reinterpret_cast<const unsigned char*>(utf8); *s && n < 127;) {
+        const int more = *s >= 0xE0 ? 2 : *s >= 0xC0 ? 1 : 0; int c = more == 2 ? *s & 15 : more ? *s & 31 : *s; ++s;
+        for (int i = 0; i < more && *s; ++i) c = c << 6 | (*s++ & 63);
+        out[n++] = TChar(c);
+    }
+    out[n] = 0;
+}
+std::string fromHost(const TChar* text) {
+    std::string s;
+    for (int i = 0; text[i] && i < 128; ++i) {
+        const int c = uint16(text[i]);
+        if (c < 0x80) s += char(c); else if (c < 0x800) { s += char(0xC0 | c >> 6); s += char(0x80 | (c & 63)); } else { s += char(0xE0 | c >> 12); s += char(0x80 | (c >> 6 & 63)); s += char(0x80 | (c & 63)); }
+    }
+    return s;
+}
+bool starts(const char* s, const char* word) { for (; *word; ++s, ++word) if ((*s | (*s >= 'A' && *s <= 'Z' ? 32 : 0)) != (*word | (*word >= 'A' && *word <= 'Z' ? 32 : 0))) return false; return true; } // capitals or not
+bool same(const char* a, const char* b) { return strlen(a) == strlen(b) && starts(a, b); }
 
 class SoundParam final : public Parameter {
 public:
@@ -38,13 +65,14 @@ public:
     ParamValue toNormalized(ParamValue v) const override { return lente::toNorm(id_, v); }
     void toString(ParamValue n, String128 out) const override { if (notes()) { toHost(lente::kWowNotes[lente::wowNote(lente::fromNorm(id_, n))], out); return; } char b[64]; lente::formatParam(id_, lente::fromNorm(id_, n), b, sizeof b); toHost(b, out); }
     bool fromString(const TChar* text, ParamValue& n) const override {
-        char b[256]; if (!WideCharToMultiByte(CP_UTF8, 0, reinterpret_cast<const wchar_t*>(text), -1, b, sizeof b, nullptr, nullptr)) return false;
+        if (!text) return false;
+        std::string typed = fromHost(text); char* const b = typed.data();
         auto& d = kParams[id_];
-        if (auto* c = lente::choices(id_)) for (int i = 0; i <= int(d.max); ++i) if (!_stricmp(b, c[i])) { n = lente::toNorm(id_, i); return true; }
-        if (notes()) for (int i = 0; i < lente::kNumWowNotes; ++i) if (!_stricmp(b, lente::kWowNotes[i])) { n = double(i) / (lente::kNumWowNotes - 1); return true; }
+        if (auto* c = lente::choices(id_)) for (int i = 0; i <= int(d.max); ++i) if (same(b, c[i])) { n = lente::toNorm(id_, i); return true; }
+        if (notes()) for (int i = 0; i < lente::kNumWowNotes; ++i) if (same(b, lente::kWowNotes[i])) { n = double(i) / (lente::kNumWowNotes - 1); return true; }
         for (char* c = b; *c; ++c) if (*c == ',') *c = '.';
         const char* s = b; while (*s == ' ' || *s == '+') ++s; double sign = 1;
-        if (d.unit == lente::U_TILT) { if (!_stricmp(s, "Neutral")) { n = lente::toNorm(id_, 0); return true; } if (!_strnicmp(s, "Dark", 4)) { s += 4; sign = -1; } else if (!_strnicmp(s, "Bright", 6)) s += 6; while (*s == ' ') ++s; }
+        if (d.unit == lente::U_TILT) { if (same(s, "Neutral")) { n = lente::toNorm(id_, 0); return true; } if (starts(s, "Dark")) { s += 4; sign = -1; } else if (starts(s, "Bright")) s += 6; while (*s == ' ') ++s; }
         double v; if (std::from_chars(s, s + strlen(s), v).ec != std::errc()) return false;
         n = lente::toNorm(id_, std::min<double>(d.max, std::max<double>(d.min, sign * v))); return true;
     }
@@ -58,7 +86,7 @@ class LenteVst3;
 class LenteView final : public CPluginView, public IPlugViewContentScaleSupport {
 public:
     explicit LenteView(LenteVst3* owner); ~LenteView() override;
-    tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override { return FIDStringsEqual(type, kPlatformTypeHWND) ? kResultTrue : kResultFalse; }
+    tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override { return FIDStringsEqual(type, kWindowType) ? kResultTrue : kResultFalse; }
     tresult PLUGIN_API attached(void* parent, FIDString type) override;
     tresult PLUGIN_API removed() override { window_.reset(); return CPluginView::removed(); }
     tresult PLUGIN_API onSize(ViewRect* r) override { if (!r) return kInvalidArgument; rect = *r; if (window_) window_->resize(r->getWidth(), r->getHeight()); return kResultTrue; }
@@ -195,11 +223,8 @@ LenteView::~LenteView() { window_.reset(); owner_->release(); }
 tresult PLUGIN_API LenteView::attached(void* parent, FIDString type) {
     if (isPlatformTypeSupported(type) != kResultTrue || !parent) return kResultFalse;
     CPluginView::attached(parent, type);
-    if (!told_) { // the host did not mention screen scaling, so ask the window it gave us
-        auto dpi = reinterpret_cast<UINT(WINAPI*)(HWND)>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow")));
-        if (UINT d = dpi ? dpi(HWND(parent)) : 96) if (std::fabs(d / 96. - scale_) > .001) rescale(d / 96.);
-    }
-    window_.reset(lente::Window::create(HWND(parent), rect.getWidth(), rect.getHeight(), *owner_));
+    if (!told_) { const double f = lente::Window::scaleOf(parent); if (std::fabs(f - scale_) > .001) rescale(f); } // the host did not mention screen scaling
+    window_.reset(lente::Window::create(parent, rect.getWidth(), rect.getHeight(), *owner_, plugFrame));
     if (window_) { lente::updates::look(); return kResultTrue; }
     CPluginView::removed(); return kResultFalse;
 }

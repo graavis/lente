@@ -1,5 +1,7 @@
-#include "LenteWindow.h"
+// Lente for Windows: the child window that shows the shared View.
+#include "../vst3/LenteWindow.h"
 #include <memory>
+#include <windows.h>
 #include <windowsx.h>
 
 namespace lente {
@@ -72,6 +74,11 @@ private:
 
 } // namespace
 
-Window* Window::create(HWND parent, int width, int height, ViewHost& host) { auto w = std::make_unique<Child>(host); return w->open(parent, width, height) ? w.release() : nullptr; }
+Window* Window::create(void* parent, int width, int height, ViewHost& host, Steinberg::IPlugFrame*) { auto w = std::make_unique<Child>(host); return w->open(HWND(parent), width, height) ? w.release() : nullptr; }
+
+double Window::scaleOf(void* parent) {
+    auto dpi = reinterpret_cast<UINT(WINAPI*)(HWND)>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow")));
+    const UINT d = dpi ? dpi(HWND(parent)) : 96; return d ? d / 96. : 1;
+}
 
 } // namespace lente

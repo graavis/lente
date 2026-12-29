@@ -1,4 +1,4 @@
-# Builds both versions and tries them on real Windows and Mac machines: as an update over 2.0.0, in Lente's own test hosts,
+# Builds every version and tries them on real Windows, Mac and Linux machines: as an update over 2.0.0, in Lente's own test hosts,
 # in Steinberg's and Apple's validators, in pluginval (which loads plug-ins the way JUCE-based music apps do) and in REAPER.
 name: Test
 on: [push, workflow_dispatch]
@@ -88,6 +88,61 @@ jobs:
       - name: Uninstall
         if: ${{ !cancelled() }}
         run: Start-Process 'C:\Program Files\Lente\Uninstall.exe' /S -Wait; Start-Sleep 4; if (Test-Path "$env:VST\Lente.vst3") { 'FAIL still there'; exit 1 }; 'ok   gone'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "results-${{ matrix.os }}", path: r }
+
+  build-linux:
+    runs-on: ubuntu-22.04 # the oldest system it should run on
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libxcb1-dev; mkdir ../sdk; for r in base pluginterfaces public_sdk; do git clone -q --depth 1 -b v3.8.1_build_84 https://github.com/steinbergmedia/vst3_$r ../sdk/${r/_/.} 2>/dev/null; done
+          SDK=$(cd ../sdk && pwd) linux/build.sh tests; rm -r build/linux/o build/linux/*-Linux; tar -czf linux.tar.gz -C build linux
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: linux.tar.gz }
+
+  linux:
+    needs: build-linux
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: { DISPLAY: ":9" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: linux }
+      - name: Install, and install again over it
+        run: |
+          mkdir r; tar -xf linux.tar.gz; tar -xf linux/Lente-*-Linux.tar.gz; Lente-*-Linux/install.sh; touch ~/.vst3/Lente.vst3/old; Lente-*-Linux/install.sh; find ~/.vst3
+          test ! -e ~/.vst3/Lente.vst3/old; test "$(find ~/.vst3 -name 'Lente*.so' | wc -l)" -eq 1; echo "ok   exactly one Lente"
+          sudo apt-get update -qq; sudo apt-get install -y -qq xvfb x11-apps imagemagick libgtk-3-0 libasound2-dev libcurl4 > /dev/null; (Xvfb :9 -screen 0 1400x1000x24 > /dev/null 2>&1 &); sleep 2
+      - name: Lente's own checks
+        run: |
+          python3 -c "import struct; open('old.state', 'wb').write(struct.pack('<II14fII', 0x4C4E5431, 14, 14.6, 61, 1, 61, 2.5, 61, 61, 61, 61, 61, 61, 61, -2, 0, 0, 3))"
+          linux/hosttest ~/.vst3/Lente.vst3 check old.state
+      - name: The window
+        if: ${{ !cancelled() }}
+        run: linux/hosttest ~/.vst3/Lente.vst3 window 6 & sleep 8; import -window root r/window.png; wait $!
+      - name: Steinberg's validator
+        if: ${{ !cancelled() }}
+        run: linux/validator -e ~/.vst3/Lente.vst3 > r/validator.txt; e=$?; tail -5 r/validator.txt; exit $e
+      - name: pluginval, strictest level
+        if: ${{ !cancelled() }}
+        run: curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip; unzip -q pv.zip; ./pluginval --strictness-level 10 --validate ~/.vst3/Lente.vst3 > r/pluginval.txt 2>&1; e=$?; tail -15 r/pluginval.txt; exit $e
+      - name: REAPER, make a project and open it again
+        if: ${{ !cancelled() }}
+        run: |
+          p=$(curl -sfL https://www.reaper.fm/download.php | grep -oE 'files/[0-9.x]+/reaper[0-9]+_linux_x86_64\.tar\.xz' | head -1); curl -sfLo reaper.tar.xz "https://www.reaper.fm/$p"; tar -xf reaper.tar.xz
+          mkdir -p ~/.config/REAPER/Scripts; cp tools/reaper.lua ~/.config/REAPER/Scripts/__startup.lua; printf '[REAPER]\nverchk=0\n' > ~/.config/REAPER/reaper.ini; python3 tools/wav.py make r/in.wav
+          for m in make open; do
+            LENTE_DIR=$PWD/r LENTE_MODE=$m LENTE_FX=VST3:Lente reaper_linux_x86_64/REAPER/reaper -nosplash > r/reaper-$m.log 2>&1 & p=$!
+            for i in $(seq 60); do sleep 1; grep -qE '^done|FAIL' r/$m.txt 2>/dev/null && break; done; sleep 5; import -window root r/reaper-$m.png; kill -9 $p; cat r/$m.txt; tail -5 r/reaper-$m.log; grep -q '^done' r/$m.txt; ! grep -q FAIL r/$m.txt
+          done
+          python3 tools/wav.py same r/make-steady.wav r/open-steady.wav
+      - name: The download
+        if: ${{ !cancelled() }}
+        run: V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); mkdir d; tar -xf downloads/Lente-$V-Linux.tar.gz -C d; d/Lente-$V-Linux/install.sh; linux/hosttest ~/.vst3/Lente.vst3 check | tail -3
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }

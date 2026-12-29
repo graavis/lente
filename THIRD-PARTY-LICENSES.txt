@@ -1,7 +1,7 @@
 Lente contains or is built with the software below. Each part keeps its own licence.
 Lente's own code is under the MIT License, in the file LICENSE.
 
-The Windows version also contains the GCC runtime libraries (libstdc++, libgcc), used under the GCC Runtime Library Exception.
+The Windows and Linux versions also contain the GCC runtime libraries (libstdc++, libgcc), used under the GCC Runtime Library Exception.
 
 ==== Montserrat, the typeface (cut down to the letters in use) ====
 

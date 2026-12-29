@@ -1,4 +1,4 @@
-// Lente for Windows: the "a newer version is out" notice. The same rules as on the Mac: looks at the version number on GitHub at most
+// Lente's VST3: the "a newer version is out" notice. The same rules as on the Mac: looks at the version number on GitHub at most
 // once a day and only when a window opens, sends nothing about the user or the song, and stays silent when there is no connection.
 #pragma once
 #include <string>
