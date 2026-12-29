@@ -13,6 +13,8 @@ jobs:
       - run: |
           mkdir ../sdk; for r in base pluginterfaces public_sdk; do git clone -q --depth 1 -b v3.8.1_build_84 https://github.com/steinbergmedia/vst3_$r ../sdk/${r/_/.} 2>/dev/null; done
           SDK=$(cd ../sdk && pwd) win/build.sh tests; rm -r build/win/o
+      - name: The moving line leaves nothing behind
+        run: g++ -std=c++17 -O2 -o smudge tools/smudge.cpp && (for w in 860 1290 1720; do ./smudge $w & p="$p $!"; done; for i in $p; do wait $i || exit 1; done)
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: build/win }
 

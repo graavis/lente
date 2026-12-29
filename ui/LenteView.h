@@ -158,8 +158,11 @@ private:
     }
     void paintTrace() {
         IRect r = front_.pixels({205, 151, 452, 90}); column_.resize(size_t(r.x1 - r.x0) + 2); float lo = kTapeY, hi = kTapeY;
-        for (size_t i = 0; i < column_.size(); ++i) { const float y = traceAt((float(r.x0) + float(i) - .5f) / front_.scale); column_[i] = y; lo = std::min(lo, y); hi = std::max(hi, y); }
-        lo -= 3.5f; hi += 3.5f; const Rect all{205, std::min(lo, traceTop_), 452, std::max(hi, traceEnd_) - std::min(lo, traceTop_)}; traceTop_ = lo; traceEnd_ = hi; // where the line is, and where it was
+        for (size_t i = 0; i < column_.size(); ++i) { const float y = traceAt((float(r.x0) + float(i) - .5f) / front_.scale); column_[i] = y; }
+        for (size_t i = 1; i + 1 < column_.size(); ++i) { // a steep piece of the line covers more height than its width, by the same sum as in Canvas::ribbon
+            const float slope = (column_[i + 1] - column_[i - 1]) * front_.scale / 2, tall = (2 + 1 / front_.scale) * std::sqrt(1 + slope * slope) + 2 / front_.scale; lo = std::min(lo, column_[i] - tall); hi = std::max(hi, column_[i] + tall);
+        }
+        lo = std::max(151.f, lo); hi = std::min(241.f, hi); const Rect all{205, std::min(lo, traceTop_), 452, std::max(hi, traceEnd_) - std::min(lo, traceTop_)}; traceTop_ = lo; traceEnd_ = hi; // where the line is, and where it was
         part(all, [&] { front_.ribbon(r, column_.data(), 4, rgb(kBlack), 0, rgb(kBlack, 0)); });
     }
     void paintCents() { front_.text(bold(), 13, 214, 268.6f, (text_ > 0 ? "+" : text_ < 0 ? "\u2212" : "") + std::to_string(std::abs(text_)) + " cents", rgb(kBlack), Canvas::Left); }
