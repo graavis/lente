@@ -139,6 +139,7 @@ jobs:
             LENTE_DIR=$PWD/r LENTE_MODE=$m LENTE_FX=VST3:Lente reaper_linux_x86_64/REAPER/reaper -nosplash > r/reaper-$m.log 2>&1 & p=$!
             for i in $(seq 60); do sleep 1; grep -qE '^done|FAIL' r/$m.txt 2>/dev/null && break; done; sleep 5; import -window root r/reaper-$m.png; kill -9 $p; cat r/$m.txt; tail -5 r/reaper-$m.log; grep -q '^done' r/$m.txt; ! grep -q FAIL r/$m.txt
           done
+          n=$(convert r/reaper-open.png -fill black +opaque '#ffbe2e' -fill white -opaque '#ffbe2e' -format '%[fx:int(mean*w*h)]' info:); test "$n" -gt 100000 && echo "ok   REAPER shows the window: $n yellow pixels" || { echo "FAIL no window in REAPER: $n yellow pixels"; exit 1; }
           python3 tools/wav.py same r/make.wav r/open.wav
       - name: The download
         if: ${{ !cancelled() }}
