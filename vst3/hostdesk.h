@@ -1,4 +1,4 @@
-// The test host's desktop: a window to put the plug-in in, a mouse and a clock, for Windows and for Linux.
+// The test host's desktop: a window to put the plug-in in, a mouse and a clock, for Windows, Mac and Linux.
 #pragma once
 #include "pluginterfaces/gui/iplugview.h"
 #include <cstdint>
@@ -23,6 +23,24 @@ struct Desk : Frame {
     tresult PLUGIN_API resizeView(IPlugView* v, ViewRect* r) override { RECT q{0, 0, r->getWidth(), r->getHeight()}; AdjustWindowRect(&q, WS_OVERLAPPEDWINDOW, FALSE); SetWindowPos(top_, nullptr, 0, 0, q.right - q.left, q.bottom - q.top, SWP_NOMOVE | SWP_NOZORDER); return v->onSize(r); }
     void pump(double s) { const ULONGLONG end = GetTickCount64() + ULONGLONG(s * 1000); MSG m; while (GetTickCount64() < end) { while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageW(&m); } Sleep(2); } }
     static double cpu() { FILETIME a, b, k, u; GetThreadTimes(GetCurrentThread(), &a, &b, &k, &u); auto f = [](FILETIME t) { return double(ULONGLONG(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 1e7; }; return f(k) + f(u); }
+};
+#elif SMTG_OS_MACOS
+#import <Cocoa/Cocoa.h>
+#include <ctime>
+struct Desk : Frame {
+    static inline const FIDString kType = kPlatformTypeNSView; NSWindow* top_ = nil; NSView* w_ = nil;
+    Desk() { [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; }
+    void open(int w, int h) { top_ = [[NSWindow alloc] initWithContentRect:NSMakeRect(60, 60, w, h) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO]; top_.releasedWhenClosed = NO; [top_ orderFrontRegardless]; }
+    void* top() { return (__bridge void*)top_.contentView; }
+    void find() { w_ = top_.contentView.subviews.firstObject; }
+    void close() { [top_ close]; top_ = nil; w_ = nil; }
+    NSEvent* mouse(NSEventType t, int x, int y, int clicks = 1) { return [NSEvent mouseEventWithType:t location:[w_ convertPoint:NSMakePoint(x, y) toView:nil] modifierFlags:0 timestamp:0 windowNumber:top_.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1]; }
+    void down(int x, int y, bool twice) { [w_ mouseDown:mouse(NSEventTypeLeftMouseDown, x, y, twice ? 2 : 1)]; }
+    void drag(int x, int y) { [w_ mouseDragged:mouse(NSEventTypeLeftMouseDragged, x, y)]; }
+    void up(int x, int y) { [w_ mouseUp:mouse(NSEventTypeLeftMouseUp, x, y)]; }
+    tresult PLUGIN_API resizeView(IPlugView* v, ViewRect* r) override { [top_ setContentSize:NSMakeSize(r->getWidth(), r->getHeight())]; return v->onSize(r); }
+    void pump(double s) { @autoreleasepool { NSDate* end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) while (NSEvent* e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.01] inMode:NSDefaultRunLoopMode dequeue:YES]) [NSApp sendEvent:e]; } }
+    static double cpu() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return double(t.tv_sec) + double(t.tv_nsec) / 1e9; }
 };
 #else
 #include <chrono>

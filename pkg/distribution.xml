@@ -7,6 +7,7 @@
   <domains enable_anywhere="false" enable_currentUserHome="true" enable_localSystem="false"/>
   <allowed-os-versions><os-version min="11.0"/></allowed-os-versions>
   <choices-outline><line choice="main"/></choices-outline>
-  <choice id="main" title="Lente"><pkg-ref id="lv.davis.lente.pkg"/></choice>
+  <choice id="main" title="Lente"><pkg-ref id="lv.davis.lente.pkg"/><pkg-ref id="lv.davis.lente.vst3.pkg"/></choice>
   <pkg-ref id="lv.davis.lente.pkg">LenteComponent.pkg</pkg-ref>
+  <pkg-ref id="lv.davis.lente.vst3.pkg">LenteVST3.pkg</pkg-ref>
 </installer-gui-script>

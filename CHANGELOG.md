@@ -2,6 +2,13 @@
 
 The notes of each release come from here.
 
+## 2.3.0
+
+- New for Mac: a VST3, next to the Audio Unit, so Lente now also loads in Cubase, Bitwig Studio and other music apps that need VST3. One installer puts both in place.
+- Windows and Linux: nothing new in the sound or the window.
+
+Projects made with earlier versions open with the same settings and the same sound. To update, install over the old version.
+
 ## 2.2.0
 
 - New controls: Breath puts soft air back on a worn tape, Tone tips the sound darker or brighter, and Sync locks Wow Rate to the song.

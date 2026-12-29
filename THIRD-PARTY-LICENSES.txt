@@ -119,7 +119,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-==== VST 3 SDK (Steinberg), Windows version only ====
+==== VST 3 SDK (Steinberg), in every VST3 version ====
 
 MIT License
 

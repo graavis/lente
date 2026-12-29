@@ -1,4 +1,4 @@
-// Lente for Windows and Linux: a VST3 effect around the same engine and window as the Mac version.
+// Lente as a VST3 effect, for Windows, Mac and Linux.
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h" // must come before other SDK headers
 #include "public.sdk/source/common/pluginview.h"
 #include "public.sdk/source/main/pluginfactory.h"
@@ -9,13 +9,16 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "LenteUpdates.h"
 #include "LenteWindow.h"
+#include "../src/FlushDenormals.h"
 #include "../src/Version.h"
 #include <charconv>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
-#include <xmmintrin.h>
+#if SMTG_OS_MACOS
+#include <xlocale.h>
+#endif
 
 using namespace Steinberg;
 using namespace Steinberg::Vst;
@@ -28,6 +31,8 @@ const FUID kLenteUID(0x6E1C5A37, 0x0B9D4F62, 0x9C3E7D18, 0x4C656E74);
 const ParamID kBypassParam = 100;
 #if SMTG_OS_WINDOWS
 const FIDString kWindowType = kPlatformTypeHWND;
+#elif SMTG_OS_MACOS
+const FIDString kWindowType = kPlatformTypeNSView;
 #else
 const FIDString kWindowType = kPlatformTypeX11EmbedWindowID;
 #endif
@@ -54,6 +59,15 @@ std::string fromHost(const TChar* text) {
 bool starts(const char* s, const char* word) { for (; *word; ++s, ++word) if ((*s | (*s >= 'A' && *s <= 'Z' ? 32 : 0)) != (*word | (*word >= 'A' && *word <= 'Z' ? 32 : 0))) return false; return true; } // capitals or not
 bool same(const char* a, const char* b) { return strlen(a) == strlen(b) && starts(a, b); }
 
+// Reads a number written with a point, whatever the system's language.
+bool number(const char* s, double& v) {
+#if SMTG_OS_MACOS
+    char* end = nullptr; v = strtod_l(s, &end, nullptr); return end != s && std::isfinite(v); // from_chars came to macOS much later
+#else
+    return std::from_chars(s, s + strlen(s), v).ec == std::errc();
+#endif
+}
+
 class SoundParam final : public Parameter {
 public:
     SoundParam(int id, const lente::Engine& e) : id_(id), engine_(e) {
@@ -73,7 +87,7 @@ public:
         for (char* c = b; *c; ++c) if (*c == ',') *c = '.';
         const char* s = b; while (*s == ' ' || *s == '+') ++s; double sign = 1;
         if (d.unit == lente::U_TILT) { if (same(s, "Neutral")) { n = lente::toNorm(id_, 0); return true; } if (starts(s, "Dark")) { s += 4; sign = -1; } else if (starts(s, "Bright")) s += 6; while (*s == ' ') ++s; }
-        double v; if (std::from_chars(s, s + strlen(s), v).ec != std::errc()) return false;
+        double v; if (!number(s, v)) return false;
         n = lente::toNorm(id_, std::min<double>(d.max, std::max<double>(d.min, sign * v))); return true;
     }
 private:
@@ -97,6 +111,9 @@ public:
         size(*r, std::min(4., std::max(.6, std::fabs(kw - now) >= std::fabs(kh - now) ? kw : kh))); return kResultTrue;
     }
     tresult PLUGIN_API setContentScaleFactor(ScaleFactor f) override {
+#if SMTG_OS_MACOS
+        return kResultFalse; // sizes are in points there
+#endif
         if (!(f >= .5f && f <= 8.f)) return kInvalidArgument;
         told_ = true; if (std::fabs(f - scale_) > .001) rescale(f);
         return kResultTrue;
@@ -139,7 +156,7 @@ public:
     uint32 PLUGIN_API getTailSamples() override { return uint32(lente::Engine::tailSeconds() * processSetup.sampleRate); }
 
     tresult PLUGIN_API process(ProcessData& d) override {
-        const unsigned fp = _mm_getcsr(); _mm_setcsr(fp | 0x8040); // treat vanishingly small numbers as zero
+        const lente::FlushDenormals quick;
         float *in[2] = {}, *out[2] = {};
         if (d.numInputs > 0 && d.inputs && d.inputs[0].numChannels >= 2 && d.inputs[0].channelBuffers32) for (int c = 0; c < 2; ++c) in[c] = d.inputs[0].channelBuffers32[c];
         if (d.numOutputs > 0 && d.outputs && d.outputs[0].numChannels >= 2 && d.outputs[0].channelBuffers32) for (int c = 0; c < 2; ++c) out[c] = d.outputs[0].channelBuffers32[c];
@@ -164,7 +181,7 @@ public:
             if (!(in[0] && in[1])) for (float* o : out) if (o) std::memset(o, 0, size_t(d.numSamples) * 4);
             lente::Snapshot s; engine_.snapshot(s); d.outputs[0].silenceFlags = s.awake ? 0 : 3;
         }
-        _mm_setcsr(fp); return kResultOk;
+        return kResultOk;
     }
 
     // -------------------------------------------------------- parameters and saved state

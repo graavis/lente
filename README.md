@@ -22,8 +22,8 @@ Double-click a knob to reset it, or hold Shift while dragging for fine control.
 | | Mac | Windows | Linux |
 |---|---|---|---|
 | Download | [Lente-2.2.0.pkg](../../raw/main/downloads/Lente-2.2.0.pkg) | [Lente-2.2.0-Windows.zip](../../raw/main/downloads/Lente-2.2.0-Windows.zip) | [Lente-2.2.0-Linux.tar.gz](../../raw/main/downloads/Lente-2.2.0-Linux.tar.gz) |
-| Format | Audio Unit | VST®3 | VST®3 |
-| Works in | Music apps that load Audio Units, such as Logic Pro, GarageBand, Ableton Live, REAPER and Studio One | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio | 64-bit music apps that load VST3, such as REAPER, Bitwig Studio and Ardour |
+| Format | Audio Unit and VST®3 | VST®3 | VST®3 |
+| Works in | Music apps that load Audio Units or VST3, such as Logic Pro, GarageBand, Cubase, Ableton Live, REAPER, Studio One and Bitwig Studio | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio | 64-bit music apps that load VST3, such as REAPER, Bitwig Studio and Ardour |
 | Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 | A 64-bit Intel or AMD computer and glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 or Fedora 36 |
 
 <img src="docs/vst-compatible-logo.png" alt="VST Compatible" width="110">
@@ -38,13 +38,13 @@ Updating? Install over the old version. The new one takes its place, and your pr
 
 From version 2.2 on, Lente tells you when a newer version is out: a line under the name, with a link to this page. For that it reads the version number from GitHub, at most once a day and only when you open its window. It sends nothing about you or your music. Click the name to turn this off.
 
-There is no VST3 for Mac, so Cubase and Bitwig Studio on a Mac cannot load Lente.
+On a Mac, the installer adds both an Audio Unit and a VST3. If your music app shows both, pick either: they sound the same. A project keeps using the one it was made with.
 
 Lente adds about 18 ms of delay, because the pitch wobble needs room to move. Music apps make up for it on playback, but you will feel it if you monitor through it while recording.
 
 ## What has been tested
 
-Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, and on Ubuntu 22.04 and 24.04, [by GitHub](../../actions). On Windows and Mac, each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). On Linux, which 2.0.0 did not have, it makes a REAPER project and opens it again. It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
+Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, and on Ubuntu 22.04 and 24.04, [by GitHub](../../actions). On Windows and Mac, each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). On Linux, which 2.0.0 did not have, it makes a REAPER project and opens it again. The Mac VST3 is new in 2.3, so there too it makes a REAPER project and opens it again. It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
 
 The other music apps in the table load the same formats but are not part of these tests. If Lente misbehaves in yours, please [open an issue](../../issues).
 
@@ -52,15 +52,15 @@ The other music apps in the table load the same formats but are not part of thes
 
 The source code of Lente 1 was lost. Version 2 is new code, written from scratch and tuned against measurements of version 1. It sounds very close, but not identical. It replaces version 1, and songs made with version 1 open with their settings.
 
-Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop length, eight presets and the update notice, and groups the knobs. The new controls start at rest, so older projects sound the same.
+Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop length, eight presets and the update notice, and groups the knobs. Version 2.3 adds a VST3 for Mac. The new controls start at rest, so older projects sound the same.
 
 ## Build
 
 **Mac**, with the Xcode command line tools:
 
 ```sh
-./build.sh          # component and installer, into build/mac/
-./build.sh test     # also runs the test host
+./build.sh          # Audio Unit, VST3 and installer, into build/mac/
+./build.sh test     # also runs the test hosts
 ./build.sh install  # also installs it for you and runs auval
 ```
 
@@ -75,7 +75,8 @@ Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop
 | `downloads/` | The installers |
 | `src/` | Sound engine, controls, presets, Audio Unit wrapper |
 | `ui/` | The window, drawn in plain C++ |
-| `vst3/` | VST3 wrapper for Windows and Linux, and its test host |
+| `vst3/` | VST3 wrapper, and its test host |
+| `mac/` | Mac window, for both formats |
 | `win/` | Windows window and installer |
 | `linux/` | Linux window and installer |
 | `pkg/` | Mac installer files |
@@ -89,7 +90,7 @@ These parts are not covered by it and keep their own terms:
 
 - **Typeface** (`ui/FontData.h`): Montserrat, cut down to the letters in use, under the [SIL Open Font License](pkg/FONT-LICENSE.txt).
 - **`third_party/stb_truetype.h`** by Sean Barrett: public domain or MIT.
-- **Parts inside the Windows and Linux versions:** Steinberg's VST 3 SDK and the compiler's runtime (mingw-w64 on Windows). See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
+- **Parts inside the VST3 versions:** Steinberg's VST 3 SDK, and on Windows and Linux the compiler's runtime. See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 - **The VST Compatible logo**, which belongs to Steinberg.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH. Lente is not affiliated with or endorsed by Apple, Steinberg or Microsoft.

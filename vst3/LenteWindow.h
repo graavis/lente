@@ -1,4 +1,4 @@
-// Lente's VST3: the child window that shows the shared View. Windows has its own in win/, Linux in linux/.
+// Lente's VST3: the child window that shows the shared View. Each system has its own, in win/, mac/ and linux/.
 #pragma once
 #include "../ui/LenteView.h"
 
