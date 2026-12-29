@@ -188,6 +188,7 @@ jobs:
       - name: The VST3 in REAPER, make a project and open it again
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: |
+          printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini" # forget the last project, which it would open again and which moves away here
           mv r au; mkdir r; cp au/in.wav r/; e=0; bash reaper.sh make VST3:Lente && bash reaper.sh open VST3:Lente && python3 tools/wav.py same r/make-steady.wav r/open-steady.wav && grep -q 'loaded as VST3' r/open.txt || e=1
           python3 tools/wav.py same au/open-steady.wav r/open-steady.wav || e=1 # the Audio Unit and the VST3 sound the same
           mv r au/vst3; mv au r; exit $e
