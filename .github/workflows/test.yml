@@ -143,7 +143,7 @@ jobs:
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env: { AU: Library/Audio/Plug-Ins/Components/Lente.component }
+    env: { AU: Library/Audio/Plug-Ins/Components/Lente.component, V3: Library/Audio/Plug-Ins/VST3/Lente.vst3 }
     steps:
       - uses: actions/checkout@v4
       - name: Install 2.0.0
@@ -158,7 +158,7 @@ jobs:
           yes | PAGER=cat hdiutil attach reaper.dmg -nobrowse -mountpoint /tmp/reaper > /dev/null; cp -R /tmp/reaper/REAPER.app /Applications/; mkdir -p ~/"Library/Application Support/REAPER/Scripts"; cp tools/reaper.lua ~/"Library/Application Support/REAPER/Scripts/__startup.lua" # REAPER runs this by itself when it starts
           printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini"; python3 tools/wav.py make r/in.wav
           cat > reaper.sh <<'S'
-          export LENTE_DIR=$PWD/r LENTE_MODE=$1 LENTE_FX=AU:Lente; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash > /dev/null 2>&1 & p=$!
+          export LENTE_DIR=$PWD/r LENTE_MODE=$1 LENTE_FX=${2:-AU:Lente}; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash > /dev/null 2>&1 & p=$!
           for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; if ! grep -q done r/$1.txt 2>/dev/null; then osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose (count of windows) > 0)' || true; sample $p 1 -mayDie 2>/dev/null | grep -A40 'Thread_.*main' | cut -c1-150 | head -45; fi; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
           S
       - name: Make a REAPER project with 2.0.0
@@ -169,16 +169,28 @@ jobs:
         run: |
           V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); installer -pkg build/mac/Lente-$V.pkg -target CurrentUserHomeDirectory; sleep 5
           find ~/Library/Audio /Library/Audio -iname 'lente*' -maxdepth 4; test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = "$V"; echo "ok   exactly one Lente, version $V"
+          test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.vst3' | wc -l)" -eq 1; test "$(defaults read "$HOME/$V3/Contents/Info" CFBundleShortVersionString)" = "$V"; codesign --verify --strict ~/"$V3"; echo "ok   and exactly one VST3"
           auval -a 2>/dev/null | grep Lent; test "$(auval -a 2>/dev/null | grep -c Lent)" -eq 1
       - name: Apple's validator
         if: ${{ !cancelled() }}
         run: auval -strict -v aufx Lent Dvis > r/auval.txt 2>&1; e=$?; tail -12 r/auval.txt; exit $e
+      - name: Steinberg's validator
+        if: ${{ !cancelled() }}
+        run: build/mac/validator -e ~/"$V3" > r/validator.txt; e=$?; tail -5 r/validator.txt; exit $e
       - name: pluginval, strictest level
         if: ${{ !cancelled() }}
-        run: curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$AU" > r/pluginval.txt 2>&1; e=$?; tail -25 r/pluginval.txt; exit $e
+        run: |
+          curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; bad=0
+          for f in "$AU" "$V3"; do t=r/pluginval-${f##*.}.txt; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$f" > $t 2>&1 || bad=1; tail -25 $t; done; exit $bad
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav # REAPER on the Mac starts the random wobble differently each time, also with 2.0.0 itself (make2), so this compares without it
+      - name: The VST3 in REAPER, make a project and open it again
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
+        run: |
+          mv r au; mkdir r; cp au/in.wav r/; e=0; bash reaper.sh make VST3:Lente && bash reaper.sh open VST3:Lente && python3 tools/wav.py same r/make-steady.wav r/open-steady.wav && grep -q 'loaded as VST3' r/open.txt || e=1
+          python3 tools/wav.py same au/open-steady.wav r/open-steady.wav || e=1 # the Audio Unit and the VST3 sound the same
+          mv r au/vst3; mv au r; exit $e
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
