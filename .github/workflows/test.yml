@@ -44,7 +44,7 @@ jobs:
         run: |
           $env:LENTE_DIR = "$pwd\r" -replace '\\','/'; $env:LENTE_MODE = 'make'; $env:LENTE_FX = 'VST3:Lente'
           $p = Start-Process 'C:\Program Files\REAPER (x64)\reaper.exe' '-nosplash' -PassThru
-          foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path r/make.txt) -and (Select-String 'done|FAIL' r/make.txt)) { break } }; Start-Sleep 3; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
+          . ./tools/windows.ps1; foreach ($i in 1..60) { Start-Sleep 1; [W]::No($p.Id); if ((Test-Path r/make.txt) -and (Select-String 'done|FAIL' r/make.txt)) { break } }; Start-Sleep 3; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
           Stop-Process $p; Get-Content r/make.txt; if (!(Select-String '^done' r/make.txt) -or (Select-String FAIL r/make.txt)) { exit 1 }
       - name: Update to the new version
         if: ${{ !cancelled() }}
@@ -74,7 +74,7 @@ jobs:
         run: |
           $env:LENTE_DIR = "$pwd\r" -replace '\\','/'; $env:LENTE_MODE = 'open'; $env:LENTE_FX = 'VST3:Lente'
           $p = Start-Process 'C:\Program Files\REAPER (x64)\reaper.exe' '-nosplash' -PassThru
-          foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path r/open.txt) -and (Select-String 'done|FAIL' r/open.txt)) { break } }; Start-Sleep 5; pwsh tools/screen.ps1 r/reaper.png; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
+          . ./tools/windows.ps1; foreach ($i in 1..60) { Start-Sleep 1; [W]::No($p.Id); if ((Test-Path r/open.txt) -and (Select-String 'done|FAIL' r/open.txt)) { break } }; Start-Sleep 5; pwsh tools/screen.ps1 r/reaper.png; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
           Stop-Process $p; Get-Content r/open.txt; if (!(Select-String '^done' r/open.txt) -or (Select-String FAIL r/open.txt)) { exit 1 }
           python tools/wav.py same r/make.wav r/open.wav; exit $LASTEXITCODE
       - name: Uninstall
@@ -103,7 +103,7 @@ jobs:
           printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini"; python3 tools/wav.py make r/in.wav
           cat > reaper.sh <<'S'
           export LENTE_DIR=$PWD/r LENTE_MODE=$1 LENTE_FX=AU:Lente; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash > /dev/null 2>&1 & p=$!
-          for i in $(seq 90); do sleep 1; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, value of static texts} of windows of process "REAPER"' || true; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
+          for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
           S
       - name: Make a REAPER project with 2.0.0
         run: bash reaper.sh make
