@@ -18,7 +18,7 @@ using namespace lente;
 enum : AudioUnitPropertyID { kLenteProp_Snapshot = 64001 };
 struct UiSnapshot { Snapshot s; SInt32 preset; };
 
-@interface LenteViewFactory_21 : NSObject <AUCocoaUIBase>
+@interface LenteViewFactory_22 : NSObject <AUCocoaUIBase>
 @end
 
 namespace {
@@ -138,7 +138,7 @@ void describeParam(int i, AudioUnitParameterInfo& p) {
     p.flags = kAudioUnitParameterFlag_IsReadable | kAudioUnitParameterFlag_IsWritable | kAudioUnitParameterFlag_HasCFNameString;
     if (d.unit != U_CHOICE) p.flags |= kAudioUnitParameterFlag_IsHighResolution | kAudioUnitParameterFlag_ValuesHaveStrings;
     if (d.unit == U_HZ) p.flags |= kAudioUnitParameterFlag_DisplayLogarithmic;
-    p.unit = i == P_STOP ? kAudioUnitParameterUnit_Boolean : d.unit == U_CHOICE ? kAudioUnitParameterUnit_Indexed : d.unit == U_PERCENT ? kAudioUnitParameterUnit_Percent : d.unit == U_HZ ? kAudioUnitParameterUnit_Hertz : kAudioUnitParameterUnit_Decibels;
+    p.unit = d.unit == U_TILT ? kAudioUnitParameterUnit_Generic : i == P_STOP || i == P_WOWSYNC ? kAudioUnitParameterUnit_Boolean : d.unit == U_CHOICE ? kAudioUnitParameterUnit_Indexed : d.unit == U_PERCENT ? kAudioUnitParameterUnit_Percent : d.unit == U_HZ ? kAudioUnitParameterUnit_Hertz : kAudioUnitParameterUnit_Decibels;
 }
 
 OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, AudioUnitElement el, void* out, UInt32* ioSize) {
@@ -157,7 +157,8 @@ OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_ParameterValueStrings: { NSMutableArray* a = [NSMutableArray array]; for (int i = 0; i <= int(kParams[el].max); ++i) [a addObject:@(choices(int(el))[i])]; *(CFArrayRef*)out = (CFArrayRef)CFBridgingRetain(a); break; }
         case kAudioUnitProperty_ParameterStringFromValue: {
             auto* q = (AudioUnitParameterStringFromValue*)out; if (q->inParamID >= kNumParams) return kAudioUnitErr_InvalidParameter;
-            char b[64]; formatParam(int(q->inParamID), q->inValue ? *q->inValue : u->engine.get(int(q->inParamID)), b, sizeof b); q->outString = CFStringCreateWithCString(nullptr, b, kCFStringEncodingUTF8); break; }
+            char b[64]; const float v = q->inValue ? *q->inValue : u->engine.get(int(q->inParamID));
+            if (q->inParamID == P_WOWRATE && u->engine.get(P_WOWSYNC) > .5f) snprintf(b, sizeof b, "%s", kWowNotes[wowNote(clampParam(P_WOWRATE, v))]); else formatParam(int(q->inParamID), v, b, sizeof b); q->outString = CFStringCreateWithCString(nullptr, b, kCFStringEncodingUTF8); break; }
         case kAudioUnitProperty_ElementCount: *(UInt32*)out = scope <= kAudioUnitScope_Output ? 1 : 0; break;
         case kAudioUnitProperty_Latency: *(Float64*)out = Engine::latencyFor(u->sampleRate) / u->sampleRate; break;
         case kAudioUnitProperty_TailTime: *(Float64*)out = Engine::tailSeconds(); break;
@@ -171,7 +172,7 @@ OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_BypassEffect: *(UInt32*)out = u->engine.bypass(); break;
         case kAudioUnitProperty_OfflineRender: *(UInt32*)out = u->offline; break;
         case kAudioUnitProperty_InPlaceProcessing: *(UInt32*)out = 0; break;
-        case kAudioUnitProperty_CocoaUI: { auto* v = (AudioUnitCocoaViewInfo*)out; v->mCocoaAUViewBundleLocation = (CFURLRef)CFBridgingRetain([NSBundle bundleForClass:[LenteViewFactory_21 class]].bundleURL); v->mCocoaAUViewClass[0] = CFSTR("LenteViewFactory_21"); break; }
+        case kAudioUnitProperty_CocoaUI: { auto* v = (AudioUnitCocoaViewInfo*)out; v->mCocoaAUViewBundleLocation = (CFURLRef)CFBridgingRetain([NSBundle bundleForClass:[LenteViewFactory_22 class]].bundleURL); v->mCocoaAUViewClass[0] = CFSTR("LenteViewFactory_22"); break; }
         case kLenteProp_Snapshot: { auto* s = (UiSnapshot*)out; u->engine.snapshot(s->s); s->preset = u->present.presetNumber; break; }
         default: return kAudioUnitErr_InvalidProperty;
     } }
@@ -204,7 +205,7 @@ OSStatus setProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_MaximumFramesPerSlice: if (u->initialized) return kAudioUnitErr_Initialized; u->maxFrames = *(const UInt32*)in; changed(u, id); return noErr;
         case kAudioUnitProperty_PresentPreset: {
             auto& p = *(const AUPreset*)in;
-            if (p.presetNumber >= 0) { if (p.presetNumber >= kNumPresets) return kAudioUnitErr_InvalidPropertyValue; for (int i = 0; i < kNumParams; ++i) u->engine.set(i, kPresets[p.presetNumber].v[i]); setPresent(u, p.presetNumber, factoryPresets()[p.presetNumber].presetName); }
+            if (p.presetNumber >= 0) { if (p.presetNumber >= kNumPresets) return kAudioUnitErr_InvalidPropertyValue; for (int i = 0; i < kNumParams; ++i) if (!keptByPresets(i)) u->engine.set(i, kPresets[p.presetNumber].v[i]); setPresent(u, p.presetNumber, factoryPresets()[p.presetNumber].presetName); }
             else { if (!p.presetName) return kAudioUnitErr_InvalidPropertyValue; setPresent(u, p.presetNumber, p.presetName); }
             changed(u, id); return noErr; }
         case kAudioUnitProperty_ContextName: { CFStringRef s = *(const CFStringRef*)in; if (s) CFRetain(s); if (u->context) CFRelease(u->context); u->context = s; return noErr; }
@@ -253,6 +254,14 @@ OSStatus resetUnit(void* self, AudioUnitScope, AudioUnitElement) { Plug* u = P(s
 
 struct TwoBuffers { UInt32 count; AudioBuffer b[2]; }; // an AudioBufferList with room for two
 
+void askTempo(Plug* u) { // what the host says about the song, if it says anything
+    const auto& h = u->host; Float64 beat = 0, tempo = 0, down = 0; Float32 num = 0; UInt32 den = 0, delta = 0; double bar = 4; bool playing = false;
+    if (h.beatAndTempoProc && h.beatAndTempoProc(h.hostUserData, &beat, &tempo) != noErr) { beat = -1e9; tempo = 0; }
+    if (h.transportStateProc) { Boolean on = false, moved = false, loop = false; Float64 at = 0, a = 0, b = 0; playing = h.transportStateProc(h.hostUserData, &on, &moved, &at, &loop, &a, &b) == noErr && on; }
+    if (h.musicalTimeLocationProc && h.musicalTimeLocationProc(h.hostUserData, &delta, &num, &den, &down) == noErr && num > 0 && den > 0) bar = num * 4. / den;
+    u->engine.setTempo(tempo, playing && h.beatAndTempoProc ? beat : -1e9, bar);
+}
+
 OSStatus render(void* self, AudioUnitRenderActionFlags* ioFlags, const AudioTimeStamp* ts, UInt32 bus, UInt32 frames, AudioBufferList* io) {
     Plug* u = P(self);
     if (!u->initialized) return kAudioUnitErr_Uninitialized;
@@ -278,7 +287,7 @@ OSStatus render(void* self, AudioUnitRenderActionFlags* ioFlags, const AudioTime
 #elif defined(__aarch64__)
         uint64_t fp; __asm__ volatile("mrs %0, fpcr" : "=r"(fp)); __asm__ volatile("msr fpcr, %0" :: "r"(fp | (1ull << 24)));
 #endif
-        u->engine.process(in[0], in[1], out[0], out[1], int(frames));
+        askTempo(u); u->engine.process(in[0], in[1], out[0], out[1], int(frames));
 #if defined(__SSE__)
         _mm_setcsr(fp);
 #elif defined(__aarch64__)
@@ -324,6 +333,39 @@ extern "C" __attribute__((visibility("default"))) void* LenteFactory(const Audio
 
 // ------------------------------------------------------------ the window
 // It talks to the plug-in only through the Audio Unit interface, as a host does.
+// Looks at the version number on GitHub, at most once a day and only while a window is open. It sends nothing about the user or the song,
+// never touches the audio, and stays silent when there is no connection. Used from the main thread only.
+@interface LenteUpdates_22 : NSObject
++ (NSString*)newer;
++ (void)look;
++ (void)skip;
++ (BOOL)on;
++ (void)setOn:(BOOL)on;
+@end
+@implementation LenteUpdates_22
++ (NSUserDefaults*)store { static NSUserDefaults* d = [[NSUserDefaults alloc] initWithSuiteName:@"lv.davis.lente.updates"]; return d; }
++ (BOOL)on { return ![self.store boolForKey:@"checksOff"]; }
++ (void)setOn:(BOOL)on { [self.store setBool:!on forKey:@"checksOff"]; if (on) { [self.store removeObjectForKey:@"skipped"]; [self.store removeObjectForKey:@"lastCheck"]; [self look]; } }
++ (NSString*)newer {
+    if (!self.on) return nil;
+    const char* test = getenv("LENTE_TEST_LATEST"); NSString* v = test ? @(test) : [self.store stringForKey:@"latest"]; // the variable is for the test host
+    return v && [v compare:@LENTE_VERSION options:NSNumericSearch] == NSOrderedDescending && ![v isEqualToString:[self.store stringForKey:@"skipped"]] ? v : nil;
+}
++ (void)skip { if (NSString* v = self.newer) [self.store setObject:v forKey:@"skipped"]; }
++ (void)look {
+    NSDate* last = [self.store objectForKey:@"lastCheck"]; const double age = [last isKindOfClass:[NSDate class]] ? -last.timeIntervalSinceNow : 1e9; if (!self.on || getenv("LENTE_TEST_LATEST") || (age >= 0 && age < 86400)) return;
+    [self.store setObject:[NSDate date] forKey:@"lastCheck"];
+    NSURLSessionConfiguration* c = NSURLSessionConfiguration.ephemeralSessionConfiguration; c.timeoutIntervalForRequest = 10; c.HTTPAdditionalHeaders = @{@"User-Agent": @"Lente"}; NSURLSession* s = [NSURLSession sessionWithConfiguration:c];
+    [[s dataTaskWithURL:[NSURL URLWithString:@"https://raw.githubusercontent.com/graavis/lente/main/src/Version.h"] completionHandler:^(NSData* data, NSURLResponse* r, NSError* e) {
+        if (e || !data || data.length > 4096 || ![r isKindOfClass:[NSHTTPURLResponse class]] || ((NSHTTPURLResponse*)r).statusCode != 200) return;
+        NSString* t = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]; if (!t) return;
+        NSRegularExpression* x = [NSRegularExpression regularExpressionWithPattern:@"LENTE_VERSION \"([0-9]{1,3}(\\.[0-9]{1,3}){1,3})\"" options:0 error:nil];
+        NSTextCheckingResult* m = [x firstMatchInString:t options:0 range:NSMakeRange(0, t.length)]; if (!m) return; NSString* v = [t substringWithRange:[m rangeAtIndex:1]];
+        dispatch_async(dispatch_get_main_queue(), ^{ [LenteUpdates_22.store setObject:v forKey:@"latest"]; });
+    }] resume]; [s finishTasksAndInvalidate];
+}
+@end
+
 namespace {
 struct UnitHost final : ViewHost {
     AudioUnit unit; explicit UnitHost(AudioUnit u) : unit(u) {}
@@ -340,16 +382,22 @@ struct UnitHost final : ViewHost {
         AudioUnitParameter any{unit, kAUParameterListener_AnyParameter, kAudioUnitScope_Global, 0}; AUParameterListenerNotify(nullptr, nullptr, &any);
     }
     void viewSnapshot(Snapshot& s) override { s = ask().s; }
+    std::string viewUpdate() override { NSString* v = [LenteUpdates_22 newer]; return v ? v.UTF8String : ""; }
+    void viewSkipUpdate() override { [LenteUpdates_22 skip]; }
+    void viewOpenDownload() override { [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"https://github.com/graavis/lente#install"]]; }
+    bool viewChecksOn() override { return [LenteUpdates_22 on]; }
+    void viewSetChecks(bool on) override { [LenteUpdates_22 setOn:on]; }
+    const char* viewVersion() override { return LENTE_VERSION; }
 };
 } // namespace
 
 // A small layer over one of the moving places. The graphics chip reads its picture straight from shared memory, so the window under it is left alone.
-@interface LentePane_21 : CALayer
+@interface LentePane_22 : CALayer
 - (IRect)at;
 - (void)place:(IRect)at scale:(double)k;
 - (void)show:(const Canvas&)c;
 @end
-@implementation LentePane_21 { IOSurface* _pictures[3]; int _next; IRect _at; }
+@implementation LentePane_22 { IOSurface* _pictures[3]; int _next; IRect _at; }
 - (id<CAAction>)actionForKey:(NSString*)key { return nil; } // no fades between frames
 - (IRect)at { return _at; }
 - (void)place:(IRect)at scale:(double)k {
@@ -368,10 +416,10 @@ struct UnitHost final : ViewHost {
 }
 @end
 
-@interface LenteView_21 : NSView
+@interface LenteView_22 : NSView
 - (instancetype)initWithUnit:(AudioUnit)unit;
 @end
-@implementation LenteView_21 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; id _link; LentePane_21* _panes[View::kNumMoving]; }
+@implementation LenteView_22 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; id _link; LentePane_22* _panes[View::kNumMoving]; }
 - (instancetype)initWithUnit:(AudioUnit)unit {
     if (!(self = [super initWithFrame:NSMakeRect(0, 0, View::kWidth, View::kHeight)])) return nil;
     _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host, 2); self.wantsLayer = YES; self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay; return self;
@@ -386,7 +434,7 @@ struct UnitHost final : ViewHost {
 - (void)fit {
     const double k = self.pixels; const int w = int(std::lround(self.bounds.size.width * k)), h = int(std::lround(self.bounds.size.height * k));
     if (w > 0 && h > 0 && (w != _view->image().w || h != _view->image().h)) {
-        _view->resize(w, h); for (int i = 0; i < View::kNumMoving; ++i) { if (!_panes[i]) { _panes[i] = [LentePane_21 layer]; [self.layer addSublayer:_panes[i]]; } [_panes[i] place:_view->moving(i) scale:k]; }
+        _view->resize(w, h); for (int i = 0; i < View::kNumMoving; ++i) { if (!_panes[i]) { _panes[i] = [LentePane_22 layer]; [self.layer addSublayer:_panes[i]]; } [_panes[i] place:_view->moving(i) scale:k]; }
         [self step:0]; [self setNeedsDisplay:YES];
     }
 }
@@ -394,13 +442,13 @@ struct UnitHost final : ViewHost {
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; if (self.window) [self fit]; }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; [self rest]; if (!self.window) { _view->up(); return; }
-    [self fit]; _last = CACurrentMediaTime(); __weak LenteView_21* weak = self;
+    [self fit]; _last = CACurrentMediaTime(); [LenteUpdates_22 look]; __weak LenteView_22* weak = self;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
     if (@available(macOS 14, *)) { // in step with the screen
         CADisplayLink* link = [self displayLinkWithTarget:self selector:@selector(nextFrame)]; link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60); [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes]; _link = link; return;
     }
 #endif
-    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_21* s = weak; if (s) [s nextFrame]; else [t invalidate]; }];
+    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_22* s = weak; if (s) [s nextFrame]; else [t invalidate]; }];
     _timer.tolerance = .003; [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
 - (void)rest { [_timer invalidate]; _timer = nil; [_link invalidate]; _link = nil; }
@@ -448,8 +496,8 @@ struct UnitHost final : ViewHost {
 }
 @end
 
-@implementation LenteViewFactory_21
+@implementation LenteViewFactory_22
 - (unsigned)interfaceVersion { return 0; }
 - (NSString*)description { return @"Lente"; }
-- (NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)size { return [[LenteView_21 alloc] initWithUnit:unit]; }
+- (NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)size { return [[LenteView_22 alloc] initWithUnit:unit]; }
 @end

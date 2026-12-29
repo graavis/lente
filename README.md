@@ -9,8 +9,11 @@ Tape saturation, wow and flutter, with a tape stop. *Lente* is Latvian for "tape
 - **Spread:** makes left and right wobble separately. At 50% Mix it becomes a wide chorus.
 - **Wear, Dropouts and Hiss:** an old tape, as old as you like.
 - **Four tape speeds:** 3¾ is dark and unstable, 30 is clean.
-- **Tape stop:** slows the tape to a halt, and back up again. You can automate it.
-- 10 presets
+- **Tape stop:** slows the tape to a halt, and back up again. Choose its length, from 1/4 to 2 bars, and it follows the song's tempo. You can automate it.
+- **Breath:** puts new, soft air back on top of a worn tape.
+- **Tone:** tips the whole tape sound darker or brighter.
+- **Sync:** locks Wow Rate to the song, from 4 bars to 1/8, so the wobble lands in the same place every time.
+- 18 presets
 
 Double-click a knob to reset it, or hold Shift while dragging for fine control.
 
@@ -18,7 +21,7 @@ Double-click a knob to reset it, or hold Shift while dragging for fine control.
 
 | | Mac | Windows |
 |---|---|---|
-| Download | [Lente-2.1.0.pkg](../../raw/main/downloads/Lente-2.1.0.pkg) | [Lente-2.1.0-Windows.zip](../../raw/main/downloads/Lente-2.1.0-Windows.zip) |
+| Download | [Lente-2.2.0.pkg](../../raw/main/downloads/Lente-2.2.0.pkg) | [Lente-2.2.0-Windows.zip](../../raw/main/downloads/Lente-2.2.0-Windows.zip) |
 | Format | Audio Unit | VST®3 |
 | Works in | Music apps that load Audio Units, such as Logic Pro, GarageBand, Ableton Live, REAPER and Studio One | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio |
 | Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 |
@@ -31,6 +34,8 @@ The installers are not signed, so your computer will warn you the first time.
 - **Windows:** close your music app, unzip, and open the `.exe`. If Windows says it protected your PC, choose More info, then Run anyway. Lente is then under Distortion.
 
 Updating? Install over the old version. The new one takes its place, and your projects open with the same settings and the same sound.
+
+From version 2.2 on, Lente tells you when a newer version is out: a line under the name, with a link to this page. For that it reads the version number from GitHub, at most once a day and only when you open its window. It sends nothing about you or your music. Click the name to turn this off.
 
 There is no VST3 for Mac, so Cubase and Bitwig Studio on a Mac cannot load Lente.
 
@@ -46,7 +51,7 @@ The other music apps in the table load the same formats but are not part of thes
 
 The source code of Lente 1 was lost. Version 2 is new code, written from scratch and tuned against measurements of version 1. It sounds very close, but not identical. It replaces version 1, and songs made with version 1 open with their settings.
 
-Version 2.1 has a new window. The sound engine and the controls are the same as in 2.0.
+Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop length, eight presets and the update notice, and groups the knobs. The new controls start at rest, so older projects sound the same.
 
 ## Build
 

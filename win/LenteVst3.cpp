@@ -6,6 +6,8 @@
 #include "pluginterfaces/base/ustring.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "LenteUpdates.h"
 #include "LenteWindow.h"
 #include "../src/Version.h"
 #include <charconv>
@@ -27,25 +29,28 @@ void toHost(const char* utf8, String128 out) { out[0] = 0; MultiByteToWideChar(C
 
 class SoundParam final : public Parameter {
 public:
-    explicit SoundParam(int id) : id_(id) {
+    SoundParam(int id, const lente::Engine& e) : id_(id), engine_(e) {
         auto& d = kParams[id]; toHost(d.name, info.title); toHost(d.name, info.shortTitle);
         info.id = ParamID(id); info.unitId = kRootUnitId; info.stepCount = lente::choices(id) ? int32(d.max - d.min) : 0;
-        info.defaultNormalizedValue = valueNormalized = lente::toNorm(id, d.def); info.flags = ParameterInfo::kCanAutomate | (id == lente::P_SPEED ? ParameterInfo::kIsList : 0);
+        info.defaultNormalizedValue = valueNormalized = lente::toNorm(id, d.def); info.flags = ParameterInfo::kCanAutomate | (id == lente::P_SPEED || id == lente::P_STOPLEN ? ParameterInfo::kIsList : 0);
     }
     ParamValue toPlain(ParamValue n) const override { return lente::fromNorm(id_, n); }
     ParamValue toNormalized(ParamValue v) const override { return lente::toNorm(id_, v); }
-    void toString(ParamValue n, String128 out) const override { char b[64]; lente::formatParam(id_, lente::fromNorm(id_, n), b, sizeof b); toHost(b, out); }
+    void toString(ParamValue n, String128 out) const override { if (notes()) { toHost(lente::kWowNotes[lente::wowNote(lente::fromNorm(id_, n))], out); return; } char b[64]; lente::formatParam(id_, lente::fromNorm(id_, n), b, sizeof b); toHost(b, out); }
     bool fromString(const TChar* text, ParamValue& n) const override {
         char b[256]; if (!WideCharToMultiByte(CP_UTF8, 0, reinterpret_cast<const wchar_t*>(text), -1, b, sizeof b, nullptr, nullptr)) return false;
         auto& d = kParams[id_];
         if (auto* c = lente::choices(id_)) for (int i = 0; i <= int(d.max); ++i) if (!_stricmp(b, c[i])) { n = lente::toNorm(id_, i); return true; }
+        if (notes()) for (int i = 0; i < lente::kNumWowNotes; ++i) if (!_stricmp(b, lente::kWowNotes[i])) { n = double(i) / (lente::kNumWowNotes - 1); return true; }
         for (char* c = b; *c; ++c) if (*c == ',') *c = '.';
-        const char* s = b; while (*s == ' ' || *s == '+') ++s;
+        const char* s = b; while (*s == ' ' || *s == '+') ++s; double sign = 1;
+        if (d.unit == lente::U_TILT) { if (!_stricmp(s, "Neutral")) { n = lente::toNorm(id_, 0); return true; } if (!_strnicmp(s, "Dark", 4)) { s += 4; sign = -1; } else if (!_strnicmp(s, "Bright", 6)) s += 6; while (*s == ' ') ++s; }
         double v; if (std::from_chars(s, s + strlen(s), v).ec != std::errc()) return false;
-        n = lente::toNorm(id_, std::min<double>(d.max, std::max<double>(d.min, v))); return true;
+        n = lente::toNorm(id_, std::min<double>(d.max, std::max<double>(d.min, sign * v))); return true;
     }
 private:
-    int id_;
+    bool notes() const { return id_ == lente::P_WOWRATE && engine_.get(lente::P_WOWSYNC) > .5f; } // the knob then picks a note length
+    int id_; const lente::Engine& engine_;
 };
 
 class LenteVst3;
@@ -87,8 +92,8 @@ public:
     tresult PLUGIN_API initialize(FUnknown* context) override {
         tresult r = SingleComponentEffect::initialize(context); if (r != kResultOk) return r;
         addAudioInput(u"Stereo In", SpeakerArr::kStereo); addAudioOutput(u"Stereo Out", SpeakerArr::kStereo);
-        for (int i = 0; i < kNumParams; ++i) parameters.addParameter(new SoundParam(i));
-        parameters.addParameter(u"Bypass", nullptr, 1, 0, ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass, kBypassParam); return kResultOk;
+        for (int i = 0; i < kNumParams; ++i) parameters.addParameter(new SoundParam(i, engine_));
+        parameters.addParameter(u"Bypass", nullptr, 1, 0, ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass, kBypassParam); processContextRequirements.needTempo().needProjectTimeMusic().needTimeSignature().needTransportState(); return kResultOk;
     }
 
     // -------------------------------------------------------- audio
@@ -110,6 +115,10 @@ public:
         float *in[2] = {}, *out[2] = {};
         if (d.numInputs > 0 && d.inputs && d.inputs[0].numChannels >= 2 && d.inputs[0].channelBuffers32) for (int c = 0; c < 2; ++c) in[c] = d.inputs[0].channelBuffers32[c];
         if (d.numOutputs > 0 && d.outputs && d.outputs[0].numChannels >= 2 && d.outputs[0].channelBuffers32) for (int c = 0; c < 2; ++c) out[c] = d.outputs[0].channelBuffers32[c];
+        if (auto* c = d.processContext) { // what the host says about the song
+            const auto has = [c](uint32 f) { return (c->state & f) != 0; }; const double bpm = has(ProcessContext::kTempoValid) ? c->tempo : 0;
+            engine_.setTempo(bpm, bpm > 0 && has(ProcessContext::kPlaying) && has(ProcessContext::kProjectTimeMusicValid) ? c->projectTimeMusic : -1e9, has(ProcessContext::kTimeSigValid) && c->timeSigDenominator > 0 ? c->timeSigNumerator * 4. / c->timeSigDenominator : 4);
+        }
         // Automation is followed in steps of 64 samples; the engine smooths what is left.
         auto* changes = d.inputParameterChanges; const int32 queues = changes ? changes->getParameterCount() : 0;
         int32 at = 0;
@@ -158,10 +167,16 @@ public:
     void viewEnd(int id) override { endEdit(ParamID(id)); }
     int viewPreset() override { return preset_; }
     void viewLoadPreset(int n) override {
-        for (int i = 0; i < kNumParams; ++i) { viewBegin(i); viewSet(i, kPresets[n].v[i]); viewEnd(i); }
+        for (int i = 0; i < kNumParams; ++i) if (!lente::keptByPresets(i)) { viewBegin(i); viewSet(i, kPresets[n].v[i]); viewEnd(i); }
         preset_ = n; setDirty(true);
     }
     void viewSnapshot(lente::Snapshot& s) override { engine_.snapshot(s); }
+    std::string viewUpdate() override { return lente::updates::newer(); }
+    void viewSkipUpdate() override { lente::updates::skip(); }
+    void viewOpenDownload() override { lente::updates::openDownload(); }
+    bool viewChecksOn() override { return lente::updates::on(); }
+    void viewSetChecks(bool on) override { lente::updates::setOn(on); }
+    const char* viewVersion() override { return LENTE_VERSION; }
 
     OBJ_METHODS(LenteVst3, SingleComponentEffect)
     REFCOUNT_METHODS(SingleComponentEffect)
@@ -185,7 +200,7 @@ tresult PLUGIN_API LenteView::attached(void* parent, FIDString type) {
         if (UINT d = dpi ? dpi(HWND(parent)) : 96) if (std::fabs(d / 96. - scale_) > .001) rescale(d / 96.);
     }
     window_.reset(lente::Window::create(HWND(parent), rect.getWidth(), rect.getHeight(), *owner_));
-    if (window_) return kResultTrue;
+    if (window_) { lente::updates::look(); return kResultTrue; }
     CPluginView::removed(); return kResultFalse;
 }
 

@@ -1,7 +1,7 @@
 // Lente: the sound. Tape saturation, frequency response, pitch wobble, dropouts, hiss and tape stop.
 //
 //   in -> drive and shelf -> [oversampled tanh] -> undo shelf -> level -> head bump and treble loss -> wear
-//      -> moving tape delay (wow, flutter, drift, stop) -> dropouts -> + hiss -> mix with delayed dry -> out
+//      -> moving tape delay (wow, flutter, drift, stop) -> dropouts -> + breath -> + hiss -> tone -> mix with delayed dry -> out
 //
 // The numbers in the tables were fitted to measurements of Lente 1.1.
 #pragma once
@@ -92,6 +92,8 @@ public:
 
     void set(int id, float v) { if (id >= 0 && id < kNumParams) p_[id].store(clampParam(id, v), std::memory_order_relaxed); }
     float get(int id) const { return p_[id].load(std::memory_order_relaxed); }
+    // The song's tempo, before every process call. beat: where the song is, in quarter notes, or below -1e8 when it stands still. bar: quarter notes in a bar.
+    void setTempo(double bpm, double beat, double bar) { if (bpm >= 5 && bpm <= 999) bpm_ = bpm; beat_ = std::isfinite(beat) ? beat : -1e9; if (bar >= .5 && bar <= 32) bar_ = bar; }
     void setBypass(bool b) { bypass_ = b; }
     bool bypass() const { return bypass_; }
     static int latencyFor(double sr) { return int(.0177 * sr); }
@@ -107,9 +109,10 @@ public:
         double lat = 0, rate = 1;
         for (int s = 0; s < stages_; ++s) { const int k = s + 3 - stages_; os_[s].design(quarter[k], beta[k]); lat += os_[s].latency() / rate; rate *= 2; }
         base_ = latency_ - lat;
-        size_t size = 1; while (size < size_t(sr * 2.2) + 4096) size *= 2;
-        for (int c = 0; c < 2; ++c) { tape_[c].assign(size, 0); dry_[c].assign(size, 0); }
-        mask_ = size - 1;
+        size_t size = 1; while (size < size_t(sr * (kLongestStop / 2 + .3)) + 4096) size *= 2;
+        size_t dry = 1; while (dry < size_t(latency_) + 4 * kBlock) dry *= 2;
+        for (int c = 0; c < 2; ++c) { tape_[c].assign(size, 0); dry_[c].assign(dry, 0); }
+        mask_ = size - 1; dryMask_ = dry - 1;
         if (sinc_.empty()) makeSinc();
         reset();
     }
@@ -126,7 +129,7 @@ public:
     void process(const float* inL, const float* inR, float* outL, float* outR, int n) {
         ++uiBlocks_;
         while (n > 0) {
-            const int m = std::min(n, kBlock); block(inL, inR, outL, outR, m);
+            const int m = std::min(n, kBlock); block(inL, inR, outL, outR, m); if (beat_ > -1e8) beat_ += m / sr_ * bpm_ / 60;
             inL += m; inR += m; outL += m; outR += m; n -= m;
         }
     }
@@ -135,9 +138,9 @@ private:
     static const int kBlock = 16;
 
     void clearFilters() {
-        for (auto* f : {&shelf_, &unshelf_, &tilt_, &hp_, &bump_, &lp_, &air_, &wearHp_, &wearLp_}) f->clear();
+        for (auto* f : {&shelf_, &unshelf_, &tilt_, &hp_, &bump_, &lp_, &air_, &wearHp_, &wearLp_, &breathHp_, &breathLp_, &airHp_, &airLp_, &tone_}) f->clear();
         for (auto& o : os_) o.clear();
-        for (int c = 0; c < 2; ++c) hissLp_[c] = hissHp_[c] = dropLp_[c] = 0;
+        for (int c = 0; c < 2; ++c) hissLp_[c] = hissHp_[c] = dropLp_[c] = breathEnv_[c] = 0;
     }
     void makeSinc() { // 16 points, 512 positions between two samples
         sinc_.resize((kPhases + 1) * kTaps);
@@ -193,6 +196,10 @@ private:
         lp_.lowpass(geo(top[s0]) * std::pow(geo(top[s0 + 1]) / geo(top[s0]), f), sr_, lerpTable(topQ, 4, tSpeed_));
         air_.first(lerpTable(air, 4, tSpeed_), sr_, 0, 1);
         wearHp_.highpass(geo(low), sr_, .7); wearLp_.lowpass(geo(second), sr_, .5);
+        { // how much of the 3.5 kHz region the settings above take away, for Breath to give back
+            auto left = [](double f, double q) { const double w = 3500 / f, r = 1 - w * w; return 1 / std::sqrt(r * r + w * w / (q * q)); };
+            const double lost = left(geo(top[s0]) * std::pow(geo(top[s0 + 1]) / geo(top[s0]), f), lerpTable(topQ, 4, tSpeed_)) * left(geo(second), .5); lostTreble_ = float(std::min(6., 1 / std::max(.01, lost)));
+        }
         wearGain_ = float(std::pow(10., -.8 * tWear_ * tWear_ / 20));
     }
 
@@ -200,12 +207,17 @@ private:
     void updateMotion(int n, double* target) {
         const double dt = n / sr_, wow = glide(sWow_, std::pow(get(P_WOW) * .01, 1.5), 60, n), flutter = glide(sFlutter_, std::pow(get(P_FLUTTER) * .01, 1.5), 60, n);
         const double drift = glide(sDrift_, std::pow(get(P_DRIFT) * .01, 1.5), 60, n), spread = glide(sSpread_, get(P_SPREAD) * .01, 60, n) * kPi / 2;
-        const double rate = glide(sRate_, get(P_WOWRATE), 60, n), kc = 1 / 1731.234 / (2 * kPi), speed = tSpeed_;
+        const bool sync = get(P_WOWSYNC) > .5f; const double beats = wowBeats(wowNote(get(P_WOWRATE)), bar_);
+        const double rate = glide(sRate_, sync ? bpm_ / 60 / beats : get(P_WOWRATE), 60, n), kc = 1 / 1731.234 / (2 * kPi), speed = tSpeed_;
         // slow wandering of the wow's own rate and depth, so that it never repeats exactly
         const double wa = 1 - std::exp(-2 * kPi * .5 * dt), wn = 2 * std::sqrt(8. / wa);
         for (int k = 0; k < 2; ++k) { double x = wowRng_.bi() * wn / 1.155; for (double& v : drunk_[k]) { v += (x - v) * wa; x = v; } wander_[k] = x; }
         const double r = rate * (1 + .07 * std::max(-2., std::min(2., wander_[0]))), depth = 1 + .05 * std::max(-2., std::min(2., wander_[1]));
-        phase_ += 2 * kPi * r * dt; if (phase_ > 2 * kPi) phase_ -= 2 * kPi;
+        phase_ += 2 * kPi * (sync ? rate : r) * dt; if (phase_ > 2 * kPi) phase_ -= 2 * kPi;
+        if (sync && beat_ > -1e8) { // the same place in the bar every time the song is played; what is heard now went in `latency_` samples ago
+            const double at = (beat_ - latency_ / sr_ * bpm_ / 60) / beats, off = std::remainder(2 * kPi * (at - std::floor(at)) - phase_, 2 * kPi);
+            phase_ += first_ ? off : off * (1 - std::exp(-dt / .15)); if (phase_ < 0) phase_ += 2 * kPi; if (phase_ > 2 * kPi) phase_ -= 2 * kPi;
+        }
         static const double wowCents[] = {65.9, 58.4, 53, 37.5}, flutterF[] = {.65, .85, 1, 1.41}, flutterA[] = {.815, .91, 1, .97};
         // Cents turn into delay through the rate; slow wow would need more tape than there is, so it is capped at 7 ms.
         const double wowAmp = std::min(lerpTable(wowCents, 4, speed) * kc / rate * wow, .00706) * depth;
@@ -235,7 +247,7 @@ private:
             uiCents_ = 0; uiLevel_ = 0; uiSpeed_ = float(speed_); uiAwake_ = false; return;
         }
         awake_ = true; uiAwake_ = true;
-        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) dry_[c][(write_ + size_t(i)) & mask_] = wet_[c][i];
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) dry_[c][(write_ + size_t(i)) & dryMask_] = wet_[c][i];
 
         // ---- saturation
         const float g0 = gain_, o0 = offset_, m0 = makeup_, r0 = rest_, w0 = wearGain_; updateTone(n);
@@ -258,13 +270,13 @@ private:
 
         // ---- the moving tape
         double target[2]; updateMotion(n, target); if (first_) { delay_[0] = target[0]; delay_[1] = target[1]; }
-        const bool stop = get(P_STOP) > .5f; const double was = speed_; const double down = 1 / (1.08 * sr_), upStep = 1 / (.5 * sr_);
+        const bool stop = get(P_STOP) > .5f; const double was = speed_; const int length = int(get(P_STOPLEN)); const double down = 1 / ((length ? std::min(kLongestStop, stopBeats(length, bar_) * 60 / bpm_) : 1.08) * sr_), upStep = 1 / (.5 * sr_);
         double lag = lag_, sp = speed_, fade = fade_;
         const double inc[2] = {(target[0] - delay_[0]) / n, (target[1] - delay_[1]) / n};
         for (int i = 0; i < n; ++i) {
             if (stop) sp = std::max(0., sp - down);
             else if (sp < 1) { if (sp == 0) lag = 0; sp += upStep; if (sp >= 1) { sp = 1; oldLag_ = lag; lag = 0; fade = 1; } } // up to speed: glide back to the present
-            if (sp < 1) lag = std::min(lag + 1 - sp, sr_ * 1.9);
+            if (sp < 1) lag = std::min(lag + 1 - sp, sr_ * (kLongestStop / 2 + .1));
             const float edge = float(std::min(1., sp / .12)), loud = edge * edge * (3 - 2 * edge); const size_t now = write_ + size_t(i);
             for (int c = 0; c < 2; ++c) {
                 const double d = delay_[c] + inc[c] * (i + 1); float y = loud > 0 ? read(c, now, d + lag) * loud : 0;
@@ -287,6 +299,22 @@ private:
         } else { const float a = float(1 - std::exp(-2 * kPi * 3500 / sr_)); for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) dropLp_[c] += (wet_[c][i] - dropLp_[c]) * a; }
         dropW_ = w1;
 
+        // ---- breath: new, soft treble made from the upper mids of the tape, so it wobbles and drops out with it
+        // The mids are brought to an even level, bent so that they give their 2nd and 3rd harmonic and nothing above that, and put back at their own level.
+        const float br0 = float(sBreath_); if (glide(sBreath_, get(P_BREATH) * .01, 30, n) < 1e-4 && get(P_BREATH) <= 0) sBreath_ = 0;
+        if (sBreath_ > 0 || br0 > 0) {
+            if (!breathOn_) { breathOn_ = true; breathHp_.highpass(2600, sr_, .7); breathLp_.lowpass(std::min(7000., sr_ * .15), sr_, .7); airHp_.highpass(7500, sr_, .8); airLp_.lowpass(15000, sr_, .6); }
+            const float fall = float(std::exp(-n / (.05 * sr_)));
+            for (int c = 0; c < 2; ++c) {
+                float b[kBlock], top = 1e-7f; for (int i = 0; i < n; ++i) { b[i] = breathLp_.run(c, breathHp_.run(c, wet_[c][i])); top = std::max(top, std::fabs(b[i])); }
+                const float e0 = std::max(breathEnv_[c], 1e-7f), e1 = std::max(top, e0 * fall); breathEnv_[c] = e1;
+                for (int i = 0; i < n; ++i) {
+                    const float t = float(i + 1) / float(n), e = e0 + t * (e1 - e0), u = std::max(-1.f, std::min(1.f, b[i] / e)), bent = .55f * (2 * u * u - 1) + .45f * (3 - 4 * u * u) * u;
+                    wet_[c][i] += airLp_.run(c, airHp_.run(c, bent * e * lostTreble_)) * kBreathLevel * (br0 + t * (float(sBreath_) - br0));
+                }
+            }
+        } else if (breathOn_) { breathOn_ = false; for (auto* f : {&breathHp_, &breathLp_, &airHp_, &airLp_}) f->clear(); breathEnv_[0] = breathEnv_[1] = 0; }
+
         // ---- hiss: comes in with the music and fades a little after it
         if (peak > 1e-5f) { hissHold_ = 2.25 * sr_; hissEnv_ += (1 - hissEnv_) * (1 - std::exp(-n / (.03 * sr_))); }
         else if (hissHold_ > 0) hissHold_ -= n; else hissEnv_ *= std::pow(10., -16.7 / 20 * n / sr_);
@@ -296,13 +324,18 @@ private:
             for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) { hissLp_[c] += (hissRng_.bi() - hissLp_[c]) * la; hissHp_[c] += (hissLp_[c] - hissHp_[c]) * ha; wet_[c][i] += (hissLp_[c] - hissHp_[c]) * hiss; }
         }
 
+        // ---- tone: tips the whole tape sound around 800 Hz, by up to 6 dB at either end
+        const double tone = glide(sTone_, get(P_TONE) * .01, 30, n);
+        if (std::fabs(tone) > 1e-4 || get(P_TONE) != 0) { const double g = std::pow(10., 6 * tone / 20); tone_.first(800, sr_, g, 1 / g); for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) wet_[c][i] = tone_.run(c, wet_[c][i]); }
+        else { sTone_ = 0; tone_.clear(); }
+
         // ---- mix, level, bypass
         const float mix0 = float(sMix_), out0 = float(sOut_); glide(sMix_, get(P_MIX) * .01, 15, n); glide(sOut_, std::pow(10., get(P_OUTPUT) / 20), 15, n);
         const float mA = snap ? float(sMix_) : mix0, oA = snap ? float(sOut_) : out0, by0 = bypassMix_, by1 = bypass_ ? std::min(1.f, by0 + n / float(.012 * sr_)) : std::max(0.f, by0 - n / float(.012 * sr_));
         const float slow = float(1 - speed_); // a stopping tape takes the dry sound with it
         for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i) {
             const float t = float(i + 1) / float(n), m0 = mA + t * (float(sMix_) - mA), m = m0 + (1 - m0) * slow, o = oA + t * (float(sOut_) - oA), b = by0 + t * (by1 - by0);
-            const float d = dry_[c][(write_ + size_t(i) - size_t(latency_)) & mask_], y = (d + (wet_[c][i] - d) * m) * o; out[c][i] = y + (d - y) * b;
+            const float d = dry_[c][(write_ + size_t(i) - size_t(latency_)) & dryMask_], y = (d + (wet_[c][i] - d) * m) * o; out[c][i] = y + (d - y) * b;
         }
         bypassMix_ = by1; write_ += size_t(n);
 
@@ -311,14 +344,16 @@ private:
         const float fall = float(std::exp(-n / (.25 * sr_))); uiLevel_ = std::max(level, uiLevel_.load(std::memory_order_relaxed) * fall); uiSpeed_ = float(speed_); first_ = false;
     }
 
-    static constexpr double kShelfZero = 2400, kShelfPole = 4200, kDriftHz = 1.0, kDriftDepth = 58, kHissLevel = .038;
+    static constexpr double kShelfZero = 2400, kShelfPole = 4200, kDriftHz = 1.0, kDriftDepth = 58, kHissLevel = .038, kLongestStop = 8; // seconds
+    static constexpr float kBreathLevel = 2.2f;
     static const int kTaps = 16, kPhases = 512;
 
     std::atomic<float> p_[kNumParams]; std::atomic<bool> bypass_{false};
     std::atomic<float> uiCents_{0}, uiLevel_{0}, uiSpeed_{1}; std::atomic<bool> uiAwake_{false}; std::atomic<uint32_t> uiBlocks_{0};
     double sr_ = 48000, base_ = 800; int latency_ = 849, stages_ = 3; bool first_ = true, awake_ = true; double quiet_ = 0;
-    HalfBand os_[3]; Biquad shelf_, unshelf_, tilt_, hp_, bump_, lp_, air_, wearHp_, wearLp_;
-    std::vector<float> tape_[2], dry_[2], sinc_; size_t mask_ = 0, write_ = 0;
+    HalfBand os_[3]; Biquad shelf_, unshelf_, tilt_, hp_, bump_, lp_, air_, wearHp_, wearLp_, breathHp_, breathLp_, airHp_, airLp_, tone_;
+    std::vector<float> tape_[2], dry_[2], sinc_; size_t mask_ = 0, dryMask_ = 0, write_ = 0;
+    double bpm_ = 120, beat_ = -1e9, bar_ = 4, sBreath_ = 0, sTone_ = 0; float breathEnv_[2] = {}, lostTreble_ = 1; bool breathOn_ = false;
     float wet_[2][kBlock], work_[2][kBlock * 8];
     double sDrive_ = 0, sBias_ = 0, sWear_ = 0, sSpeed_ = 0, sWow_ = 0, sFlutter_ = 0, sDrift_ = 0, sSpread_ = 0, sRate_ = 1, sHiss_ = 0, sMix_ = 1, sOut_ = 1;
     double tDrive_ = -1, tBias_ = -1, tWear_ = -1, tSpeed_ = 2;

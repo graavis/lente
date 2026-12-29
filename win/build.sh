@@ -25,11 +25,11 @@ COMMON=("$SDK"/base/source/{baseiids,fbuffer,fdebug,fobject,fstreamer,fstring,ti
   "$SDK"/pluginterfaces/base/{conststringtable,coreiids,funknown,ustring}.cpp "$P"/common/{commoniids,pluginview}.cpp "$P"/vst/vstinitiids.cpp)
 for f in "${COMMON[@]}"; do cc "$f" -w; done; COMMON_O=("${OBJS[@]}")
 for f in "$P"/main/{dllmain,pluginfactory,moduleinit}.cpp "$P"/vst/{vstcomponentbase,vstsinglecomponenteffect,vstbus,vstparameters}.cpp; do cc "$f" -w; done
-for f in LenteVst3.cpp LenteWindow.cpp; do cc "$f" "$WARN"; done
+for f in LenteVst3.cpp LenteWindow.cpp LenteUpdates.cpp; do cc "$f" "$WARN"; done
 compile
 x86_64-w64-mingw32-windres lente.rc "$O/lente.res.o"
 B="$OUT/Lente.vst3"; rm -rf "$B"; mkdir -p "$B/Contents/x86_64-win" "$B/Contents/Resources"
-$CXX -shared $LINK -o "$B/Contents/x86_64-win/Lente.vst3" "${OBJS[@]}" "$O/lente.res.o" -lole32 -luuid -lgdi32 -luser32
+$CXX -shared $LINK -o "$B/Contents/x86_64-win/Lente.vst3" "${OBJS[@]}" "$O/lente.res.o" -lole32 -luuid -lgdi32 -luser32 -lwinhttp -lshell32 -ladvapi32
 cat ../LICENSE <(echo) ../THIRD-PARTY-LICENSES.txt > "$B/Contents/Resources/Licenses.txt" # update that file when the SDK or the compiler changes
 echo "built $B"
 makensis -V2 -DVER="$VER" -DBUNDLE="$B" -DOUT="$OUT/Lente $VER Setup.exe" installer.nsi; echo "built $OUT/Lente $VER Setup.exe"

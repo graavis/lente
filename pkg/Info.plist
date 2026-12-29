@@ -7,8 +7,8 @@
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Lente</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
-  <key>CFBundleShortVersionString</key><string>2.1.0</string>
-  <key>CFBundleVersion</key><string>2.1.0</string>
+  <key>CFBundleShortVersionString</key><string>2.2.0</string>
+  <key>CFBundleVersion</key><string>2.2.0</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -18,7 +18,7 @@
     <key>manufacturer</key><string>Dvis</string>
     <key>name</key><string>Dāvis: Lente</string>
     <key>description</key><string>Tape saturation, wow and flutter</string>
-    <key>version</key><integer>131328</integer>
+    <key>version</key><integer>131584</integer>
     <key>factoryFunction</key><string>LenteFactory</string>
     <key>sandboxSafe</key><true/>
     <key>tags</key><array><string>Effects</string><string>Distortion</string></array>

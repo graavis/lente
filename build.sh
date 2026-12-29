@@ -24,7 +24,8 @@ echo "built $B/Lente-$VER.pkg"; lipo -info "$C/Contents/MacOS/Lente"
 case "${1:-}" in
   test)
     clang++ -std=c++17 -fobjc-arc -O1 tools/hosttest.mm -o "$B/hosttest" $FW
-    "$B/hosttest" "$C" "$B" ${OLD:+"$OLD"} 2>&1 | tee "$B/hosttest.txt"
+    clang++ -std=c++17 -O2 tools/tempotest.cpp -o "$B/tempotest"; "$B/tempotest" > "$B/tempotest.txt" && echo "tempo checks passed" || { grep FAIL "$B/tempotest.txt"; exit 1; }
+    LENTE_TEST_LATEST=9.9.9 "$B/hosttest" "$C" "$B" ${OLD:+"$OLD"} 2>&1 | tee "$B/hosttest.txt"
     ! grep -q FAIL "$B/hosttest.txt" && grep -q "^done" "$B/hosttest.txt" || { echo "test host FAILED"; exit 1; } ;;
   install)
     D="$HOME/Library/Audio/Plug-Ins/Components"; mkdir -p "$D"; rm -rf "$D/Lente.component"; cp -R "$C" "$D/"; killall -9 AudioComponentRegistrar 2>/dev/null || true

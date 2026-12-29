@@ -15,6 +15,13 @@ struct ViewHost {
     virtual int viewPreset() = 0; // -1: none
     virtual void viewLoadPreset(int n) = 0;
     virtual void viewSnapshot(Snapshot& s) = 0;
+    // the update notice; a host that never looks for updates can leave these alone
+    virtual std::string viewUpdate() { return {}; } // the newer version that is out, or nothing
+    virtual void viewSkipUpdate() {}
+    virtual void viewOpenDownload() {}
+    virtual bool viewChecksOn() { return false; }
+    virtual void viewSetChecks(bool) {}
+    virtual const char* viewVersion() { return ""; }
 };
 
 class View {
@@ -33,7 +40,7 @@ public:
     const Canvas& image() const { return front_; }
     // The places that move all the time, in pixels: the tape, both hubs, the number and the level. Macs give each a small layer of its own.
     static const int kNumMoving = 5;
-    IRect moving(int i) const { static const Rect at[kNumMoving] = {{203, 150, 456, 92}, {28, 112, 76, 76}, {756, 112, 76, 76}, {212, 254, 100, 19}, {574, 261, 74, 7}}; return front_.pixels(at[i]); }
+    IRect moving(int i) const { static const Rect at[kNumMoving] = {{203, 150, 456, 92}, {28, 112, 76, 76}, {756, 112, 76, 76}, {218, 254, 100, 19}, {580, 261, 64, 7}}; return front_.pixels(at[i]); }
 
     // The time to leave between two steps. The platform reports what drawing a frame cost; on a slow computer the window then runs
     // at 30, 20 or 15 frames a second instead, so that it never takes more than about a tenth of a processor core.
@@ -61,15 +68,18 @@ public:
             }
         }
         const int lit = lights(level_), cents = int(std::lround(cents_)); textAge_ += dt;
-        if ((cents != text_ && textAge_ > .1) || all_) { text_ = cents; textAge_ = 0; part({213, 255, 98, 17}, [&] { paintCents(); }); }
+        if ((cents != text_ && textAge_ > .1) || all_) { text_ = cents; textAge_ = 0; part({219, 255, 98, 17}, [&] { paintCents(); }); }
         if (run || all_) { paintTrace(); part({kLeftX - 37, kReelY - 37, 74, 74}, [&] { paintHub(kLeftX, angle_); }); part({kRightX - 37, kReelY - 37, 74, 74}, [&] { paintHub(kRightX, angle_); }); }
-        if (lit != lit_ || all_) { lit_ = lit; part({575, 262, 72, 5}, [&] { paintLevel(); }); }
-        for (int k = 0; k < kNumKnobs; ++k) { const float v = host_.viewGet(kKnobs[k].id); if (v != shown_[k] || all_) { shown_[k] = v; const float x = kKnobs[k].x, y = kKnobs[k].y; part({x - 44, y - kDial, 88, kDial + 62}, [&] { paintKnob(kKnobs[k], v); }); } }
+        if (lit != lit_ || all_) { lit_ = lit; part({581, 262, 62, 5}, [&] { paintLevel(); }); }
+        const int sync = host_.viewGet(P_WOWSYNC) > .5f; if (sync != sync_) { sync_ = sync; shown_[kWowRateKnob] = -1e9f; }
+        for (int k = 0; k < kNumKnobs; ++k) { const float v = host_.viewGet(kKnobs[k].id); if (v != shown_[k] || all_) { shown_[k] = v; const float x = kKnobs[k].x, y = kKnobs[k].y; part({x - 40, y - kDial, k == kWowRateKnob ? 101.f : 80.f, kDial + 62}, [&] { paintKnob(kKnobs[k], v); }); } }
         const int preset = host_.viewPreset(), speed = int(host_.viewGet(P_SPEED)), stop = host_.viewGet(P_STOP) > .5f;
         if (preset != preset_ || all_) { preset_ = preset; part({366, 24, 128, 28}, [&] { paintPreset(); }); }
-        if (speed != speed_ || all_) { speed_ = speed; part({27, 307, 152, 34}, [&] { paintSpeed(); }); }
-        if (stop != stop_ || all_) { stop_ = stop; part({355, 245, 150, 38}, [&] { paintStop(); }); }
-        if (menu_) { front_.noClip(); paintMenu(); }
+        if (speed != speed_ || all_) { speed_ = speed; part({30, 440, 148, 28}, [&] { paintSpeed(); }); }
+        const int length = int(host_.viewGet(P_STOPLEN)); if (stop != stop_ || length != length_ || all_) { stop_ = stop; length_ = length; part({345, 249, 170, 30}, [&] { paintStop(); }); }
+        noticeAge_ += dt; if (noticeAge_ > .5 || all_) { noticeAge_ = 0; newer_ = host_.viewUpdate(); if (notice_ == Offer && newer_.empty()) notice_ = Quiet; if (notice_ == Quiet && !newer_.empty()) notice_ = Offer; }
+        if (notice_ != painted_ || all_) { painted_ = notice_; part({260, 119, 340, 26}, [&] { paintNotice(); }); }
+        if (menu_) { front_.noClip(); if (menu_ == Lengths) paintLengths(); else paintMenu(); }
         if (all_) dirty_.assign(1, {0, 0, front_.w, front_.h});
         all_ = false; front_.noClip(); return dirty_;
     }
@@ -77,7 +87,8 @@ public:
     // ---- mouse, in pixels
     void down(int px, int py, bool twice, bool alternate) {
         const float x = float(px) / front_.scale, y = float(py) / front_.scale; lastY_ = py;
-        if (menu_) { const int i = menuItem(x, y); menu_ = false; all_ = true; if (i >= 0) host_.viewLoadPreset(i); return; }
+        if (menu_) { const int i = menuItem(x, y); const int was = menu_; menu_ = 0; all_ = true; if (i >= 0) { if (was == Lengths) once(P_STOPLEN, float(i)); else host_.viewLoadPreset(i); } return; }
+        if (Rect{syncChip().x - 3, syncChip().y - 7, 38, 29}.has(x, y)) { once(P_WOWSYNC, host_.viewGet(P_WOWSYNC) > .5f ? 0.f : 1.f); return; }
         const int k = knobAt(x, y);
         if (k >= 0) {
             const int id = kKnobs[k].id;
@@ -86,9 +97,12 @@ public:
         }
         if (Rect{328, 20, 38, 36}.has(x, y)) step(-1);
         else if (Rect{494, 20, 38, 36}.has(x, y)) step(1);
-        else if (Rect{366, 20, 128, 36}.has(x, y)) { menu_ = true; hover_ = -1; all_ = true; }
-        else if (Rect{27, 306, 152, 36}.has(x, y)) once(P_SPEED, float(std::min(3, int((x - 27) / 38))));
-        else if (Rect{356, 246, 148, 36}.has(x, y)) once(P_STOP, host_.viewGet(P_STOP) > .5f ? 0.f : 1.f);
+        else if (Rect{366, 20, 128, 36}.has(x, y)) { menu_ = Presets; hover_ = -1; all_ = true; }
+        else if (Rect{30, 433, 148, 42}.has(x, y)) once(P_SPEED, float(std::min(3, int((x - 30) / 37))));
+        else if (Rect{450, 246, 68, 36}.has(x, y)) { menu_ = Lengths; hover_ = -1; all_ = true; }
+        else if (notice_ != Quiet && y >= 118 && y < 146 && x >= action_.x && x < action_.x + action_.w + (notice_ == Offer ? 32 : 0)) pressNotice(x);
+        else if (Rect{345, 74, 170, 44}.has(x, y)) notice_ = notice_ == Quiet ? (host_.viewChecksOn() ? About : Off) : notice_ == About || notice_ == Off ? Quiet : notice_; // the name shows the version and the switch for update checks
+        else if (Rect{342, 246, 108, 36}.has(x, y)) once(P_STOP, host_.viewGet(P_STOP) > .5f ? 0.f : 1.f);
     }
     void move(int px, int py, bool fine) {
         if (menu_) { const int i = menuItem(float(px) / front_.scale, float(py) / front_.scale); if (i != hover_) { hover_ = i; all_ = true; } }
@@ -104,22 +118,29 @@ public:
 
 private:
     struct Knob { int id; float x, y; bool main; };
-    static const int kNumKnobs = 12, kSteps = 150, kPoints = kSteps + 4; // the trace is 150 steps of 3 points wide
+    static const int kNumKnobs = 14, kWowRateKnob = 9, kSteps = 150, kPoints = kSteps + 4; // the trace is 150 steps of 3 points wide
     static constexpr float kLeftX = 66, kRightX = 794, kReelY = 150, kTapeY = 196, kTraceX = 206, kDial = 21; // the reels run off the window on both sides
     static constexpr Knob kKnobs[kNumKnobs] = {
-        {P_DRIVE, 101.7f, 373, true}, {P_WOW, 233, 373, true}, {P_FLUTTER, 364.3f, 373, true}, {P_DRIFT, 495.7f, 373, true}, {P_WEAR, 627, 373, true}, {P_MIX, 758.3f, 373, true},
-        {P_BIAS, 101.7f, 467, false}, {P_WOWRATE, 233, 467, false}, {P_SPREAD, 364.3f, 467, false}, {P_DROPOUTS, 495.7f, 467, false}, {P_HISS, 627, 467, false}, {P_OUTPUT, 758.3f, 467, false}};
+        {P_DRIVE, 63, 363, true}, {P_BIAS, 145, 363, true}, {P_WOW, 254, 363, true}, {P_FLUTTER, 336, 363, true}, {P_DRIFT, 418, 363, true}, {P_WEAR, 525, 363, true}, {P_DROPOUTS, 607, 363, true}, {P_BREATH, 713, 363, true}, {P_MIX, 795, 363, true},
+        {P_WOWRATE, 284, 454, false}, {P_SPREAD, 388, 454, false}, {P_HISS, 566, 454, false}, {P_TONE, 713, 454, false}, {P_OUTPUT, 795, 454, false}};
     static const int kBlack = 0x000000, kWhite = 0xffffff, kYellow = 0xffbe2e;
 
     static const Font& medium() { static const Font f(kFontMedium); return f; }
     static const Font& semi() { static const Font f(kFontSemiBold); return f; }
     static const Font& bold() { static const Font f(kFontBold); return f; }
     static const Font& heavy() { static const Font f(kFontExtraBold); return f; }
-    static int lights(float level) { const float db = 20 * std::log10(std::max(level, 1e-5f)); return std::min(70, std::max(0, int((db + 42) / 42 * 70 + .5f))); }
+    static int lights(float level) { const float db = 20 * std::log10(std::max(level, 1e-5f)); return std::min(60, std::max(0, int((db + 42) / 42 * 60 + .5f))); }
     int knobAt(float x, float y) const { for (int k = 0; k < kNumKnobs; ++k) if (std::hypot(x - kKnobs[k].x, y - kKnobs[k].y) < kDial + 5) return k; return -1; }
-    int menuItem(float x, float y) const { return x >= 316 && x < 544 && y >= 63 && y < 63 + 26 * kNumPresets ? int((y - 63) / 26) : -1; }
+    int menuItem(float x, float y) const { if (menu_ == Lengths) return x >= 412 && x < 514 && y >= 288 && y < 288 + 28 * 5 ? int((y - 288) / 28) : -1; return x >= 316 && x < 544 && y >= 63 && y < 63 + 26 * kNumPresets ? int((y - 63) / 26) : -1; }
     void step(int by) { const int p = host_.viewPreset(); host_.viewLoadPreset(p < 0 ? 0 : (p + by + kNumPresets) % kNumPresets); }
     void once(int id, float v) { host_.viewBegin(id); host_.viewSet(id, v); host_.viewEnd(id); }
+
+    static Rect syncChip() { return {kKnobs[kWowRateKnob].x + 27, kKnobs[kWowRateKnob].y - 7.5f, 30, 15}; }
+    void pressNotice(float x) {
+        if (notice_ == Offer) { if (x < action_.x + action_.w) host_.viewOpenDownload(); else { host_.viewSkipUpdate(); notice_ = Skipped; } }
+        else if (notice_ == Off) { host_.viewSetChecks(true); notice_ = About; }
+        else { host_.viewSetChecks(false); notice_ = Off; }
+    }
 
     template <class F> void part(const Rect& r, F paint) {
         const IRect p = front_.pixels(r); if (p.empty()) return;
@@ -138,8 +159,11 @@ private:
         const char* const name[] = {"L", "E", "N", "T", "E"}; const float gap = 36 * .24f; float x = 0; for (auto* l : name) x += c.textWidth(heavy(), 36, l) + gap;
         x = 430 - (x - gap) / 2; for (auto* l : name) { c.text(heavy(), 36, x, 108.6f, l, rgb(kBlack), Canvas::Left); x += c.textWidth(heavy(), 36, l) + gap; }
         for (float d : {-1.f, 1.f}) { const float a = 430 + d * 82; c.line(a - d * 3, 32, a + d * 3, 38, 2, rgb(kBlack)); c.line(a + d * 3, 38, a - d * 3, 44, 2, rgb(kBlack)); }
-        c.text(bold(), 13, 534, 268.6f, "Level", rgb(kBlack), Canvas::Left); c.rounded({576, 263, 70, 3}, 0, rgb(kBlack, .22f));
+        c.text(bold(), 13, 540, 268.6f, "Level", rgb(kBlack), Canvas::Left); c.rounded({582, 263, 60, 3}, 0, rgb(kBlack, .22f));
         for (auto& k : kKnobs) { c.circle(k.x, k.y, kDial, rgb(k.main ? kWhite : 0x2e2e2e)); c.text(bold(), 13, k.x, k.y + 41.6f, kParams[k.id].name, rgb(kWhite)); }
+        c.text(bold(), 13, 104, 495.6f, "Speed", rgb(kWhite)); c.text(medium(), 12, 104, 511.2f, "inches per second", rgb(0xb4b4b4));
+        static const struct { const char* name; float x; } groups[] = {{"Tape", 104}, {"Wobble", 336}, {"Age", 566}, {"Master", 754}}; for (auto& g : groups) c.text(bold(), 12, g.x, 326.3f, g.name, rgb(kYellow));
+        for (float x : {198.f, 474.f, 658.f}) c.rounded({x - 1, 317, 2, 196}, 1, rgb(kWhite)); // between the groups
     }
 
     // ---- the parts that move
@@ -165,27 +189,49 @@ private:
         lo = std::max(151.f, lo); hi = std::min(241.f, hi); const Rect all{205, std::min(lo, traceTop_), 452, std::max(hi, traceEnd_) - std::min(lo, traceTop_)}; traceTop_ = lo; traceEnd_ = hi; // where the line is, and where it was
         part(all, [&] { front_.ribbon(r, column_.data(), 4, rgb(kBlack), 0, rgb(kBlack, 0)); });
     }
-    void paintCents() { front_.text(bold(), 13, 214, 268.6f, (text_ > 0 ? "+" : text_ < 0 ? "\u2212" : "") + std::to_string(std::abs(text_)) + " cents", rgb(kBlack), Canvas::Left); }
-    void paintLevel() { if (lit_ > 0) front_.rounded({576, 263, float(lit_), 3}, 0, rgb(kBlack)); }
+    void paintCents() { front_.text(bold(), 13, 220, 268.6f, (text_ > 0 ? "+" : text_ < 0 ? "\u2212" : "") + std::to_string(std::abs(text_)) + " cents", rgb(kBlack), Canvas::Left); }
+    void paintLevel() { if (lit_ > 0) front_.rounded({582, 263, float(lit_), 3}, 0, rgb(kBlack)); }
     void paintKnob(const Knob& k, float v) {
-        Canvas& c = front_; const float a = float(kPi) * (.75f + 1.5f * float(toNorm(k.id, v))), cs = std::cos(a), sn = std::sin(a);
+        const bool notes = k.id == P_WOWRATE && sync_ > 0; // the knob then stands on one of six note lengths
+        Canvas& c = front_; const float a = float(kPi) * (.75f + 1.5f * (notes ? float(wowNote(v)) / (kNumWowNotes - 1) : float(toNorm(k.id, v)))), cs = std::cos(a), sn = std::sin(a);
         c.line(k.x + cs * 10.3f, k.y + sn * 10.3f, k.x + cs * 18.5f, k.y + sn * 18.5f, 3, rgb(k.main ? kBlack : kYellow));
-        char t[32]; formatParam(k.id, v, t, sizeof t); c.text(medium(), 12, k.x, k.y + 57.2f, t, rgb(0xb4b4b4));
+        char t[32]; if (notes) snprintf(t, sizeof t, "%s", kWowNotes[wowNote(v)]); else formatParam(k.id, v, t, sizeof t);
+        if (k.id == P_WOWRATE) { const Rect r = syncChip(); if (notes) c.rounded(r, 7.5f, rgb(kYellow)); else c.border({r.x + .5f, r.y + .5f, r.w - 1, r.h - 1}, 7, 1, rgb(0x7a7a7a)); c.text(bold(), 8, r.x + 15, r.y + 10.4f, "Sync", rgb(notes ? kBlack : 0xb4b4b4)); }
+        c.text(medium(), 12, k.x, k.y + 57.2f, t, rgb(0xb4b4b4));
     }
     void paintPreset() { front_.text(semi(), 14, 430, 43, preset_ >= 0 && preset_ < kNumPresets ? kPresets[preset_].name : "Custom", rgb(kBlack)); }
-    void paintSpeed() { for (int i = 0; i < 4; ++i) front_.text(semi(), 13, 46 + float(i) * 38, 328.6f, kSpeedNames[i], rgb(i == speed_ ? kYellow : 0x9a9a9a)); }
+    void paintSpeed() { for (int i = 0; i < 4; ++i) front_.text(bold(), 13, 48.5f + float(i) * 37, 458.6f, kSpeedNames[i], rgb(i == speed_ ? kYellow : 0x9a9a9a)); }
     void paintStop() {
-        Canvas& c = front_; c.rounded({356, 246, 148, 36}, 18, rgb(kBlack)); const char* what = stop_ ? "Start tape" : "Tape stop"; const float icon = stop_ ? 10.f : 22.f, w = c.textWidth(bold(), 13, what), x = 430 - (icon + 10 + w) / 2;
-        if (stop_) for (int i = 0; i < 20; ++i) { const float h = 6 - float(i) * .3f; c.line(x + float(i) * .5f, 264 - h, x + float(i) * .5f, 264 + h, .6f, rgb(kYellow)); }
-        else { float y[48]; for (int i = 0; i < 48; ++i) { const float t = std::max(0.f, std::min(1.f, (float(i) / 47 - .2f) / .65f)); y[i] = 259 + 10 * t * t * (3 - 2 * t); } c.curve(x + 1, 20 / 47.f, y, 48, 2.5f, rgb(kYellow)); } // a line that falls, as the pitch does
-        c.text(bold(), 13, x + icon + 10, 268.6f, what, rgb(kYellow), Canvas::Left);
+        Canvas& c = front_; c.rounded({346, 250, 168, 28}, 14, rgb(kBlack)); const char* what = stop_ ? "Start tape" : "Tape stop"; const float icon = stop_ ? 8.f : 18.f, w = c.textWidth(bold(), 12, what), x = 399 - (icon + 7 + w) / 2;
+        if (stop_) for (int i = 0; i < 16; ++i) { const float h = 5 - float(i) * .3125f; c.line(x + float(i) * .5f, 264 - h, x + float(i) * .5f, 264 + h, .6f, rgb(kYellow)); }
+        else { float y[48]; for (int i = 0; i < 48; ++i) { const float t = std::max(0.f, std::min(1.f, (float(i) / 47 - .2f) / .65f)); y[i] = 260 + 8 * t * t * (3 - 2 * t); } c.curve(x + 1, 16 / 47.f, y, 48, 2.2f, rgb(kYellow)); } // a line that falls, as the pitch does
+        c.text(bold(), 12, x + icon + 7, 268.3f, what, rgb(kYellow), Canvas::Left);
+        c.rounded({450, 256, 1, 16}, 0, rgb(0x5c4a1c)); const char* len = kStopLengths[length_]; const float lw = c.textWidth(bold(), 12, len), lx = 481.5f - (lw + 13) / 2; c.text(bold(), 12, lx, 268.3f, len, rgb(kWhite), Canvas::Left); chevron(lx + lw + 9, 264);
+    }
+    void chevron(float x, float y) { front_.line(x - 3, y - 1.4f, x, y + 1.6f, 1.6f, rgb(kWhite)); front_.line(x, y + 1.6f, x + 3, y - 1.4f, 1.6f, rgb(kWhite)); }
+    void paintNotice() { // under the name: what it is about, then what can be pressed
+        if (notice_ == Quiet) return;
+        Canvas& c = front_; const bool offer = notice_ == Offer; const char* act = offer ? "Download" : notice_ == Off ? "Turn on" : "Turn off update checks";
+        const std::string about = offer ? "Lente " + newer_ + " is out" : notice_ == Skipped ? "Version skipped" : notice_ == Off ? "Update checks are off" : std::string("Version ") + host_.viewVersion();
+        const float a = c.textWidth(semi(), 12, about.c_str()), w = c.textWidth(bold(), 12, act), x = 430 - (a + 10 + w + (offer ? 36 : 0)) / 2, b = x + a + 10;
+        c.text(semi(), 12, x, 135.4f, about.c_str(), rgb(kBlack), Canvas::Left); c.text(bold(), 12, b, 135.4f, act, rgb(kBlack), Canvas::Left); c.rounded({b, 138.5f, w, 1}, 0, rgb(kBlack)); action_ = {b - 6, 118, w + 12, 28};
+        if (offer) { const float q = b + w + 23; c.line(q - 4, 127, q + 4, 135, 1.8f, rgb(kBlack)); c.line(q - 4, 135, q + 4, 127, 1.8f, rgb(kBlack)); }
+    }
+    void paintLengths() {
+        Canvas& c = front_; const Rect r{412, 283, 102, 150}; c.rounded({r.x + 2, r.y + 5, r.w - 4, r.h - 3}, 10, rgb(kBlack, .4f), 12); c.rounded(r, 10, rgb(kWhite));
+        for (int i = 0; i < 5; ++i) {
+            const float y = 288 + 28.f * float(i); if (i == hover_) c.rounded({r.x + 5, y, r.w - 10, 28}, 5, rgb(kYellow)); c.text(i == length_ ? bold() : medium(), 12, 426, y + 18.3f, kStopLengths[i], rgb(kBlack), Canvas::Left);
+            if (i == length_) { c.line(489, y + 14, 492, y + 17, 2, rgb(kBlack)); c.line(492, y + 17, 498, y + 10.5f, 2, rgb(kBlack)); }
+        }
     }
     void paintMenu() {
         Canvas& c = front_; const Rect r{312, 58, 236, 26.f * kNumPresets + 10}; c.rounded({r.x + 2, r.y + 6, r.w - 4, r.h - 4}, 8, rgb(kBlack, .4f), 16); c.rounded(r, 8, rgb(kWhite));
         for (int i = 0; i < kNumPresets; ++i) { const float y = 63 + 26.f * float(i); if (i == hover_ || i == preset_) c.rounded({r.x + 5, y, r.w - 10, 26}, 5, rgb(i == hover_ ? kYellow : 0xe8e8e8)); c.text(semi(), 13, 430, y + 17.6f, kPresets[i].name, rgb(kBlack)); }
     }
 
-    ViewHost& host_; const int fastest_; int slow_; Canvas back_, front_; std::vector<IRect> dirty_; std::vector<float> column_; bool all_ = true, menu_ = false;
+    ViewHost& host_; const int fastest_; int slow_; Canvas back_, front_; std::vector<IRect> dirty_; std::vector<float> column_; bool all_ = true;
+    enum Menu { Presets = 1, Lengths = 2 }; int menu_ = 0, sync_ = -1, length_ = -1;
+    enum Notice { Quiet, Offer, Skipped, Off, About }; Notice notice_ = Quiet, painted_ = Quiet; std::string newer_; Rect action_{0, 0, 0, 0}; double noticeAge_ = 9; // the line under the name
     float shown_[kNumKnobs], trace_[kPoints], traceTop_ = kTapeY, traceEnd_ = kTapeY, cents_ = 0, level_ = 0, angle_ = .3f; int lit_ = -1, preset_ = -2, speed_ = -1, stop_ = -1, hover_ = -1, text_ = 0;
     int drag_ = -1, lastY_ = 0; double at_ = 0, idle_ = 0, rest_ = 9, scroll_ = 0, textAge_ = 0, cost_ = 0; uint32_t blocks_ = 0;
 };
