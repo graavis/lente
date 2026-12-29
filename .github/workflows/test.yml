@@ -178,7 +178,7 @@ jobs:
         run: curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$AU" > r/pluginval.txt 2>&1; e=$?; tail -25 r/pluginval.txt; exit $e
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
-        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make.wav r/open.wav
+        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav # REAPER on the Mac starts the random wobble differently each time, also with 2.0.0 itself (make2), so this compares without it
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
