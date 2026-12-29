@@ -38,6 +38,11 @@ struct Desk : Frame {
     void down(int x, int y, bool twice) { [w_ mouseDown:mouse(NSEventTypeLeftMouseDown, x, y, twice ? 2 : 1)]; }
     void drag(int x, int y) { [w_ mouseDragged:mouse(NSEventTypeLeftMouseDragged, x, y)]; }
     void up(int x, int y) { [w_ mouseUp:mouse(NSEventTypeLeftMouseUp, x, y)]; }
+    int yellow() { // how many pixels of the picture are Lente's yellow
+        NSBitmapImageRep* p = [w_ bitmapImageRepForCachingDisplayInRect:w_.bounds]; [w_ cacheDisplayInRect:w_.bounds toBitmapImageRep:p]; int n = 0;
+        for (NSInteger y = 0; y < p.pixelsHigh; ++y) for (NSInteger x = 0; x < p.pixelsWide; ++x) { NSUInteger c[5] = {}; [p getPixel:c atX:x y:y]; n += c[0] > 200 && c[1] > 150 && c[2] < 110; }
+        return n;
+    }
     tresult PLUGIN_API resizeView(IPlugView* v, ViewRect* r) override { [top_ setContentSize:NSMakeSize(r->getWidth(), r->getHeight())]; return v->onSize(r); }
     void pump(double s) { @autoreleasepool { NSDate* end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) while (NSEvent* e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.01] inMode:NSDefaultRunLoopMode dequeue:YES]) [NSApp sendEvent:e]; } }
     static double cpu() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return double(t.tv_sec) + double(t.tv_nsec) / 1e9; }

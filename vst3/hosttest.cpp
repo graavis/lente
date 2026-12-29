@@ -90,6 +90,9 @@ static int window(Rig& g, double seconds) {
             for (int want : {1, 0}) { click(430, 264); expect(g.get(lente::P_STOP) == want, want ? "the tape stop button stops" : "and starts again"); desk.pump(1.5); }
             click(326, 454); expect(g.get(lente::P_WOWSYNC) == 1, "Sync turns on"); click(490, 264); desk.pump(.2); click(480, 386); expect(g.get(lente::P_STOPLEN) == 3, "the list sets the tape stop to 1 bar");
             const double c0 = desk.cpu(); desk.pump(seconds); printf("     the window uses %.1f%% of one core\n", (desk.cpu() - c0) / seconds * 100);
+#if SMTG_OS_MACOS
+            const int n = desk.yellow(); printf("     %d yellow pixels\n", n); expect(n > 50000, "the picture is there");
+#endif
             ViewRect big(0, 0, 1290, 600); v->checkSizeConstraint(&big); expect(big.getWidth() == 1290 && big.getHeight() == 822, "resizing keeps the proportions"); desk.resizeView(v, &big);
         }
         desk.pump(1.5); v->removed(); v->setFrame(nullptr); v = nullptr; desk.close(); desk.pump(.1);
