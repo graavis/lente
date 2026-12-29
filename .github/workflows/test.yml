@@ -139,7 +139,7 @@ jobs:
             LENTE_DIR=$PWD/r LENTE_MODE=$m LENTE_FX=VST3:Lente reaper_linux_x86_64/REAPER/reaper -nosplash > r/reaper-$m.log 2>&1 & p=$!
             for i in $(seq 60); do sleep 1; grep -qE '^done|FAIL' r/$m.txt 2>/dev/null && break; done; sleep 5; import -window root r/reaper-$m.png; kill -9 $p; cat r/$m.txt; tail -5 r/reaper-$m.log; grep -q '^done' r/$m.txt; ! grep -q FAIL r/$m.txt
           done
-          python3 tools/wav.py same r/make-steady.wav r/open-steady.wav
+          python3 tools/wav.py same r/make.wav r/open.wav
       - name: The download
         if: ${{ !cancelled() }}
         run: V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); mkdir d; tar -xf downloads/Lente-$V-Linux.tar.gz -C d; d/Lente-$V-Linux/install.sh; linux/hosttest ~/.vst3/Lente.vst3 check | tail -3
@@ -191,7 +191,7 @@ jobs:
           test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = $V; auval -strict -v aufx Lent Dvis | tail -3; echo "ok   the installer in downloads"
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
-        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav
+        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make.wav r/open.wav
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
