@@ -184,11 +184,11 @@ jobs:
           for f in "$AU" "$V3"; do t=r/pluginval-${f##*.}.txt; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$f" > $t 2>&1 || bad=1; tail -25 $t; done; exit $bad
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
-        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make.wav r/open.wav
+        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav # REAPER on the Mac starts the random wobble differently each time, also with 2.0.0 itself (make2), so this compares without it
       - name: The VST3 in REAPER, make a project and open it again
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: |
-          mv r au; mkdir r; cp au/in.wav r/; e=0; bash reaper.sh make VST3:Lente && bash reaper.sh open VST3:Lente && python3 tools/wav.py same r/make.wav r/open.wav && grep -q 'loaded as VST3' r/open.txt || e=1
+          mv r au; mkdir r; cp au/in.wav r/; e=0; bash reaper.sh make VST3:Lente && bash reaper.sh open VST3:Lente && python3 tools/wav.py same r/make-steady.wav r/open-steady.wav && grep -q 'loaded as VST3' r/open.txt || e=1
           python3 tools/wav.py same au/open-steady.wav r/open-steady.wav || e=1 # the Audio Unit and the VST3 sound the same
           mv r au/vst3; mv au r; exit $e
       - if: always()
