@@ -21,10 +21,12 @@ Double-click a knob to reset it, or hold Shift while dragging for fine control.
 
 | | Mac | Windows | Linux |
 |---|---|---|---|
-| Download | [Lente-2.2.0.pkg](../../raw/main/downloads/Lente-2.2.0.pkg) | [Lente-2.2.0-Windows.zip](../../raw/main/downloads/Lente-2.2.0-Windows.zip) | [Lente-2.2.0-Linux.tar.gz](../../raw/main/downloads/Lente-2.2.0-Linux.tar.gz) |
+| Download | [Lente-Mac.pkg](../../releases/latest/download/Lente-Mac.pkg) | [Lente-Windows.zip](../../releases/latest/download/Lente-Windows.zip) | [Lente-Linux.tar.gz](../../releases/latest/download/Lente-Linux.tar.gz) |
 | Format | Audio Unit | VST®3 | VST®3 |
 | Works in | Music apps that load Audio Units, such as Logic Pro, GarageBand, Ableton Live, REAPER and Studio One | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio | 64-bit music apps that load VST3, such as REAPER, Bitwig Studio and Ardour |
 | Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 | A 64-bit Intel or AMD computer and glibc 2.35 or later, such as Ubuntu 22.04, Debian 12 or Fedora 36 |
+
+These links always give you the newest version. [All releases](../../releases) says what changed in each one.
 
 <img src="docs/vst-compatible-logo.png" alt="VST Compatible" width="110">
 
@@ -68,11 +70,17 @@ Version 2.1 has a new window. Version 2.2 adds Breath, Tone, Sync, the tape stop
 
 **Linux:** see the top of [`linux/build.sh`](linux/build.sh).
 
+## Release
+
+1. Raise the number in `src/Version.h` and describe the changes under that number in `CHANGELOG.md`.
+2. Push that to the `release` branch, not to `main`: `git push origin HEAD:release`.
+
+GitHub then builds all three installers, runs every test, and publishes them as a [release](../../releases). Only after that does it move `main` forward, and that turns on the notice in everyone's Lente, within a day. If a test fails, nothing is published and nobody is told.
+
 ## Where things are
 
 | Folder | What is in it |
 |---|---|
-| `downloads/` | The installers |
 | `src/` | Sound engine, controls, presets, Audio Unit wrapper |
 | `ui/` | The window, drawn in plain C++ |
 | `vst3/` | VST3 wrapper for Windows and Linux, and its test host |
