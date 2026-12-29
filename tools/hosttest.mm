@@ -56,7 +56,7 @@ int main(int argc, char** argv) { @autoreleasepool {
             for (int i = 0; i < lente::kNumParams; ++i) if (std::fabs(get(au, i) - get(old, i)) > 1e-5) { same = false; printf("     %s: %g, was %g\n", lente::kParams[i].key, get(au, i), get(old, i)); } expect(same, "settings saved by the older version open with every value");
             OK(AudioComponentInstanceDispose(old)); AudioUnit a = load(@(argv[3]), 'Tst3'), c = load(@(argv[1]), 'Tst4'); const std::vector<float> x = render(a), y = render(c); double worst = 0, sum = 0;
             for (size_t i = 0; i < x.size(); ++i) { worst = std::max(worst, std::fabs(double(x[i]) - y[i])); sum += double(x[i]) * x[i]; } printf("     10 s through both: level %.4f, largest difference %g\n", std::sqrt(sum / x.size()), worst);
-            expect(sum > 1 && worst == 0, "the older version and this one make exactly the same sound"); OK(AudioComponentInstanceDispose(a)); OK(AudioComponentInstanceDispose(c)); }
+            expect(sum > 1 && worst < 1e-6, "the older version and this one sound the same (another compiler may round the last digit differently)"); OK(AudioComponentInstanceDispose(a)); OK(AudioComponentInstanceDispose(c)); }
     }
     // the window
     AudioUnitCocoaViewInfo info; z = sizeof info; OK(AudioUnitGetProperty(au, kAudioUnitProperty_CocoaUI, 0, 0, &info, &z)); NSBundle* b = [NSBundle bundleWithURL:(__bridge NSURL*)info.mCocoaAUViewBundleLocation]; Class cls = [b classNamed:(__bridge NSString*)info.mCocoaAUViewClass[0]];

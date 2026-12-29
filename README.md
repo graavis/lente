@@ -38,7 +38,7 @@ Lente adds about 18 ms of delay, because the pitch wobble needs room to move. Mu
 
 ## What has been tested
 
-Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, [by GitHub](../../actions). Each run updates 2.0.0 to the new version, checks that the sound is identical, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
+Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, [by GitHub](../../actions). Each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
 
 The other music apps in the table load the same formats but are not part of these tests. If Lente misbehaves in yours, please [open an issue](../../issues).
 
