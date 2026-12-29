@@ -5,11 +5,11 @@ Tape saturation, wow and flutter, with a tape stop. *Lente* is Latvian for "tape
 ![The Lente window](docs/window.png)
 
 - **Drive and Bias:** tape-style saturation, where highs compress before lows. Bias adds even harmonics.
-- **Wow, Flutter and Drift:** slow warble, fast shake and random wandering. The green line shows the actual pitch, live.
+- **Wow, Flutter and Drift:** slow warble, fast shake and random wandering. The line of tape between the reels shows the actual pitch, live.
 - **Spread:** makes left and right wobble separately. At 50% Mix it becomes a wide chorus.
 - **Wear, Dropouts and Hiss:** an old tape, as old as you like.
 - **Four tape speeds:** 3¾ is dark and unstable, 30 is clean.
-- **Stop:** a tape stop that you can automate.
+- **Tape stop:** slows the tape to a halt, and back up again. You can automate it.
 - 10 presets
 
 Double-click a knob to reset it, or hold Shift while dragging for fine control.
@@ -18,24 +18,35 @@ Double-click a knob to reset it, or hold Shift while dragging for fine control.
 
 | | Mac | Windows |
 |---|---|---|
-| Download | [Lente-2.0.0.pkg](../../raw/main/downloads/Lente-2.0.0.pkg) | [Lente-2.0.0-Windows.zip](../../raw/main/downloads/Lente-2.0.0-Windows.zip) |
-| Format | Audio Unit, for Logic Pro | VST®3, for Cubase and other VST3 hosts |
+| Download | [Lente-2.1.0.pkg](../../raw/main/downloads/Lente-2.1.0.pkg) | [Lente-2.1.0-Windows.zip](../../raw/main/downloads/Lente-2.1.0-Windows.zip) |
+| Format | Audio Unit | VST®3 |
+| Works in | Music apps that load Audio Units, such as Logic Pro, GarageBand, Ableton Live, REAPER and Studio One | 64-bit music apps that load VST3, such as Cubase, Ableton Live, REAPER, Studio One, Bitwig Studio and FL Studio |
 | Needs | macOS 11 or later, Apple silicon or Intel | 64-bit Windows 10 or 11 |
 
 <img src="docs/vst-compatible-logo.png" alt="VST Compatible" width="110">
 
 The installers are not signed, so your computer will warn you the first time.
 
-- **Mac:** quit Logic and open the `.pkg`. If macOS blocks it, go to System Settings > Privacy & Security and choose Open Anyway. Lente is then under Audio FX > Audio Units > Dāvis.
+- **Mac:** close your music app and open the `.pkg`. If macOS blocks it, go to System Settings > Privacy & Security and choose Open Anyway. In Logic, Lente is then under Audio FX > Audio Units > Dāvis.
 - **Windows:** close your music app, unzip, and open the `.exe`. If Windows says it protected your PC, choose More info, then Run anyway. Lente is then under Distortion.
 
+Updating? Install over the old version. The new one takes its place, and your projects open with the same settings and the same sound.
+
+There is no VST3 for Mac, so Cubase and Bitwig Studio on a Mac cannot load Lente.
+
 Lente adds about 18 ms of delay, because the pitch wobble needs room to move. Music apps make up for it on playback, but you will feel it if you monitor through it while recording.
+
+## What has been tested
+
+Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, [by GitHub](../../actions). Each run updates 2.0.0 to the new version, opens a REAPER project made with 2.0.0 and compares the sound. It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
+
+The other music apps in the table load the same formats but are not part of these tests. If Lente misbehaves in yours, please [open an issue](../../issues).
 
 ## About version 2
 
 The source code of Lente 1 was lost. Version 2 is new code, written from scratch and tuned against measurements of version 1. It sounds very close, but not identical. It replaces version 1, and songs made with version 1 open with their settings.
 
-The Windows version has passed Steinberg's VST3 validator under Wine, but has not been tried on a real Windows PC.
+Version 2.1 has a new window. The sound engine and the controls are the same as in 2.0.
 
 ## Build
 
@@ -66,7 +77,7 @@ Lente's code is under the [MIT License](LICENSE): use it, change it and share it
 
 These parts are not covered by it and keep their own terms:
 
-- **Typeface** (`ui/FontData.h`): Rounded M+ 1c, cut down to the letters in use, under the [SIL Open Font License](pkg/FONT-LICENSE.txt).
+- **Typeface** (`ui/FontData.h`): Montserrat, cut down to the letters in use, under the [SIL Open Font License](pkg/FONT-LICENSE.txt).
 - **`third_party/stb_truetype.h`** by Sean Barrett: public domain or MIT.
 - **Parts inside the Windows installer:** Steinberg's VST 3 SDK and the mingw-w64 runtime. See [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).
 - **The VST Compatible logo**, which belongs to Steinberg.
