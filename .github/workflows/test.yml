@@ -77,6 +77,12 @@ jobs:
           . ./tools/windows.ps1; foreach ($i in 1..60) { Start-Sleep 1; [W]::No($p.Id); if ((Test-Path r/open.txt) -and (Select-String 'done|FAIL' r/open.txt)) { break } }; Start-Sleep 5; pwsh tools/screen.ps1 r/reaper.png; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
           Stop-Process $p; Get-Content r/open.txt; if (!(Select-String '^done' r/open.txt) -or (Select-String FAIL r/open.txt)) { exit 1 }
           python tools/wav.py same r/make.wav r/open.wav; exit $LASTEXITCODE
+      - name: The installer in downloads
+        if: ${{ !cancelled() }}
+        run: |
+          $want = (Select-String '"(.*)"' src/Version.h).Matches[0].Groups[1].Value; Expand-Archive "downloads/Lente-$want-Windows.zip" new; Start-Process (Get-ChildItem new -Recurse -Filter *Setup.exe).FullName /S -Wait
+          $a = (Get-FileHash (Get-ChildItem new -Recurse -File -Filter Lente.vst3).FullName).Hash; if ($a -ne (Get-FileHash "$env:VST\Lente.vst3\Contents\x86_64-win\Lente.vst3").Hash) { 'FAIL not installed'; exit 1 }
+          w/hosttest.exe "$env:VST\Lente.vst3" check r/old.state; exit $LASTEXITCODE
       - name: Uninstall
         if: ${{ !cancelled() }}
         run: Start-Process 'C:\Program Files\Lente\Uninstall.exe' /S -Wait; Start-Sleep 4; if (Test-Path "$env:VST\Lente.vst3") { 'FAIL still there'; exit 1 }; 'ok   gone'
@@ -103,7 +109,7 @@ jobs:
           printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini"; python3 tools/wav.py make r/in.wav
           cat > reaper.sh <<'S'
           export LENTE_DIR=$PWD/r LENTE_MODE=$1 LENTE_FX=AU:Lente; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash > /dev/null 2>&1 & p=$!
-          for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
+          for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; if ! grep -q done r/$1.txt 2>/dev/null; then osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose (count of windows) > 0)' || true; sample $p 1 -mayDie 2>/dev/null | grep -A40 'Thread_.*main' | cut -c1-150 | head -45; fi; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
           S
       - name: Make a REAPER project with 2.0.0
         run: bash reaper.sh make
@@ -119,6 +125,11 @@ jobs:
       - name: pluginval, strictest level
         if: ${{ !cancelled() }}
         run: curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$AU" > r/pluginval.txt 2>&1; e=$?; tail -25 r/pluginval.txt; exit $e
+      - name: The installer in downloads
+        if: ${{ !cancelled() }}
+        run: |
+          V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); installer -pkg downloads/Lente-$V.pkg -target CurrentUserHomeDirectory; sleep 3
+          test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = $V; auval -strict -v aufx Lent Dvis | tail -3; echo "ok   the installer in downloads"
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() }}
         run: bash reaper.sh open && python3 tools/wav.py same r/make.wav r/open.wav
