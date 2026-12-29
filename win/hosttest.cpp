@@ -1,5 +1,6 @@
 // Test host: loads the plug-in the way a music app does.
-//   hosttest <Lente.vst3> check [state from 1.1]     parameters, sound, bypass, automation, saved state
+//   hosttest <Lente.vst3> check [saved settings]     parameters, sound, bypass, automation, saved state
+//   hosttest <Lente.vst3> save <file>                saves settings, for another version to open with check
 //   hosttest <Lente.vst3> window <seconds>           opens the window, plays through it and works the mouse
 #include "../src/LenteEngine.h"
 #include "public.sdk/source/common/memorystream.h"
@@ -62,9 +63,14 @@ static int check(Rig& g, const char* oldState) {
     g.param(100, 0); g.param(P_STOP, 1); for (int i = 0; i < 200; ++i) loud = g.block(); expect(loud < 1e-5, "the tape stops"); g.param(P_STOP, 0); g.param(P_OUTPUT, toNorm(P_OUTPUT, 0)); for (int i = 0; i < 200; ++i) loud = g.block(); expect(loud > .1, "and starts again");
     for (int i = 0; i < 1200; ++i) loud = g.block(0); expect(loud == 0, "silence in, silence out"); for (int i = 0; i < 10; ++i) loud = g.block(); expect(loud > .1, "wakes up again");
     const std::string a = g.state(); g.param(P_WOW, .9); g.param(P_SPEED, 0); g.block(); expect(g.state() != a, "a change is saved"); expect(g.restore(a) && g.state() == a, "saved state comes back exactly"); expect(!g.restore("something else entirely") && g.state() == a, "a foreign state changes nothing");
-    if (oldState) { std::ifstream f(oldState, std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); expect(s.size() == 72 && g.restore(s), "opens settings saved by 1.1"); expect(g.state() == s, "and would save them unchanged");
+    if (oldState) { std::ifstream f(oldState, std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); expect(s.size() == 72 && g.restore(s), "opens settings saved by an older version"); expect(g.state() == s, "and would save them unchanged");
         const float* v = reinterpret_cast<const float*>(s.data()) + 2; bool same = true; for (int i = 0; i < kNumParams; ++i) if (std::fabs(g.get(ParamID(i)) - v[i]) > 1e-3) same = false; expect(same, "every control shows its old value"); }
     g.active(false); g.active(true); g.block(); g.active(false); printf(failures ? "%d FAILED\n" : "all checks passed\n", failures); return failures;
+}
+
+static int save(Rig& g, const char* file) {
+    g.active(true); for (int i = 0; i < lente::kNumParams; ++i) g.param(ParamID(i), i == lente::P_STOP ? 0 : .61); g.block(); const std::string s = g.state(); g.active(false);
+    std::ofstream(file, std::ios::binary).write(s.data(), std::streamsize(s.size())); return s.size() == 72 ? 0 : 1;
 }
 
 struct Frame : IPlugFrame {
@@ -84,9 +90,10 @@ static int window(Rig& g, double seconds) {
         expect(v->attached(f.top, kPlatformTypeHWND) == kResultTrue, "window opens"); HWND w = GetWindow(f.top, GW_CHILD); const double k = r.getWidth() / 860.;
         auto at = [&](int x, int y) { return MAKELPARAM(int(x * k), int(y * k)); };
         if (!round) {
-            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(229, 352)); SendMessageW(w, WM_MOUSEMOVE, MK_LBUTTON, at(229, 300)); SendMessageW(w, WM_LBUTTONUP, 0, at(229, 300)); expect(g.get(lente::P_WOW) > 45, "dragging a knob turns it");
-            SendMessageW(w, WM_LBUTTONDBLCLK, MK_LBUTTON, at(229, 352)); SendMessageW(w, WM_LBUTTONUP, 0, at(229, 352)); expect(std::fabs(g.get(lente::P_WOW) - 25) < .01, "double click resets it");
-            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 35)); SendMessageW(w, WM_LBUTTONUP, 0, at(400, 35)); pump(.2); SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(400, 150)); SendMessageW(w, WM_LBUTTONUP, 0, at(400, 150)); expect(std::fabs(g.get(lente::P_WOW) - 58) < .01 && g.get(lente::P_SPEED) == 1, "the preset list loads Warped Keys");
+            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(233, 373)); SendMessageW(w, WM_MOUSEMOVE, MK_LBUTTON, at(233, 321)); SendMessageW(w, WM_LBUTTONUP, 0, at(233, 321)); expect(g.get(lente::P_WOW) > 45, "dragging a knob turns it");
+            SendMessageW(w, WM_LBUTTONDBLCLK, MK_LBUTTON, at(233, 373)); SendMessageW(w, WM_LBUTTONUP, 0, at(233, 373)); expect(std::fabs(g.get(lente::P_WOW) - 25) < .01, "double click resets it");
+            SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(430, 38)); SendMessageW(w, WM_LBUTTONUP, 0, at(430, 38)); pump(.2); SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(430, 154)); SendMessageW(w, WM_LBUTTONUP, 0, at(430, 154)); expect(std::fabs(g.get(lente::P_WOW) - 58) < .01 && g.get(lente::P_SPEED) == 1, "the preset list loads Warped Keys");
+            for (int want : {1, 0}) { SendMessageW(w, WM_LBUTTONDOWN, MK_LBUTTON, at(430, 264)); SendMessageW(w, WM_LBUTTONUP, 0, at(430, 264)); expect(g.get(lente::P_STOP) == want, want ? "the tape stop button stops" : "and starts again"); pump(1.5); }
             const double c0 = cpu(); pump(seconds); printf("     the window uses %.1f%% of one core\n", (cpu() - c0) / seconds * 100);
             ViewRect big(0, 0, 1290, 600); v->checkSizeConstraint(&big); expect(big.getWidth() == 1290 && big.getHeight() == 822, "resizing keeps the proportions"); f.resizeView(v, &big);
         }
@@ -98,6 +105,6 @@ static int window(Rig& g, double seconds) {
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0); if (argc < 3) return 2;
     HostApplication app; PluginContextFactory::instance().setPluginContext(&app); int result = 1;
-    { Rig g; if (!g.load(argv[1])) { printf("FAIL could not start the plug-in\n"); return 1; } result = std::string(argv[2]) == "check" ? check(g, argc > 3 ? argv[3] : nullptr) : window(g, argc > 3 ? atof(argv[3]) : 5); }
+    { Rig g; if (!g.load(argv[1])) { printf("FAIL could not start the plug-in\n"); return 1; } result = std::string(argv[2]) == "save" && argc > 3 ? save(g, argv[3]) : std::string(argv[2]) == "check" ? check(g, argc > 3 ? argv[3] : nullptr) : window(g, argc > 3 ? atof(argv[3]) : 5); }
     printf("closed cleanly\n"); return result;
 }

@@ -1,11 +1,11 @@
-Lente 2.0.0 for Windows
+Lente 2.1.0 for Windows
 Tape saturation, wow and flutter. 10 presets.
 
-You need: 64-bit Windows 10 or 11, and a music app that loads VST3 effects, such as Cubase.
+You need: 64-bit Windows 10 or 11, and a music app that loads VST3 effects, such as Cubase, REAPER, Ableton Live or Studio One.
 
 To install
 1. Close your music app.
-2. Open "Lente 2.0.0 Setup.exe". It replaces an earlier Lente, and songs made with it keep their settings.
+2. Open "Lente 2.1.0 Setup.exe". It replaces an earlier Lente, and songs made with it keep their settings.
 3. Windows may say "Windows protected your PC", because the installer is not signed.
    If you got the file from someone you trust, choose More info, then Run anyway.
 4. Open your music app and find Lente among the VST3 effects, under Distortion. If it is missing, rescan plug-ins

@@ -1,0 +1,118 @@
+# Builds both versions and tries them on real Windows and Mac machines: as an update over 2.0.0, in Lente's own test hosts,
+# in Steinberg's and Apple's validators, in pluginval (which loads plug-ins the way JUCE-based music apps do) and in REAPER.
+name: Test
+on: [push, workflow_dispatch]
+permissions: { contents: read }
+env: { OLD: "https://github.com/graavis/lente/raw/d5943fa/downloads" }
+jobs:
+  build-windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq g++-mingw-w64-x86-64-posix nsis
+      - run: |
+          mkdir ../sdk; for r in base pluginterfaces public_sdk; do git clone -q --depth 1 -b v3.8.1_build_84 https://github.com/steinbergmedia/vst3_$r ../sdk/${r/_/.} 2>/dev/null; done
+          SDK=$(cd ../sdk && pwd) win/build.sh tests; rm -r build/win/o
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: build/win }
+
+  windows:
+    needs: build-windows
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: pwsh } }
+    env: { VST: 'C:\Program Files\Common Files\VST3' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: w }
+      - name: Install 2.0.0 and save settings with it
+        run: |
+          mkdir r | Out-Null; curl.exe -sfLo old.zip "$env:OLD/Lente-2.0.0-Windows.zip"; Expand-Archive old.zip old
+          Start-Process (Get-ChildItem old -Recurse -Filter *Setup.exe).FullName /S -Wait
+          (Get-Item "$env:VST\Lente.vst3\Contents\x86_64-win\Lente.vst3").VersionInfo.FileVersion
+          w/hosttest.exe "$env:VST\Lente.vst3" save r/old.state; if ($LASTEXITCODE) { exit 1 }
+      - name: Set up REAPER
+        run: |
+          $p = curl.exe -sfL https://www.reaper.fm/download.php | Select-String -Pattern 'files/[0-9.x]+/reaper[0-9]+_x64-install\.exe' | Select-Object -First 1
+          curl.exe -sfLo reaper.exe "https://www.reaper.fm/$($p.Matches[0].Value)"; Start-Process .\reaper.exe /S -Wait
+          mkdir "$env:APPDATA\REAPER" -Force | Out-Null; "[REAPER]`r`nverchk=0`r`naudiodriver=5`r`n" | Set-Content "$env:APPDATA\REAPER\reaper.ini"
+          python tools/wav.py make r/in.wav
+      - name: Make a REAPER project with 2.0.0
+        run: |
+          $env:LENTE_DIR = "$pwd\r" -replace '\\','/'; $env:LENTE_MODE = 'make'; $env:LENTE_FX = 'VST3:Lente'
+          $p = Start-Process 'C:\Program Files\REAPER (x64)\reaper.exe' '-nosplash','tools\reaper.lua' -PassThru
+          foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path r/make.txt) -and (Select-String 'done|FAIL' r/make.txt)) { break } }; Start-Sleep 3
+          Stop-Process $p; Get-Content r/make.txt; if (!(Select-String '^done' r/make.txt) -or (Select-String FAIL r/make.txt)) { exit 1 }
+      - name: Update to the new version
+        run: |
+          Start-Process (Get-Item 'w/Lente * Setup.exe').FullName /S -Wait; $want = (Select-String '"(.*)"' src/Version.h).Matches[0].Groups[1].Value
+          $f = @(Get-ChildItem 'C:\Program Files','C:\Program Files (x86)',$env:LOCALAPPDATA -Recurse -Filter 'Lente*.vst3' -File -ErrorAction SilentlyContinue); $f.FullName
+          $u = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like 'Lente*'); $u | Format-List DisplayName,DisplayVersion
+          if ($f.Count -ne 1 -or $f[0].VersionInfo.FileVersion -ne $want -or $u.Count -ne 1 -or $u[0].DisplayVersion -ne $want) { 'FAIL there should be exactly one Lente'; exit 1 }; "ok   exactly one Lente, version $want"
+      - name: Lente's own checks
+        run: w/hosttest.exe "$env:VST\Lente.vst3" check r/old.state; exit $LASTEXITCODE
+      - name: The window
+        run: |
+          $p = Start-Process w/hosttest.exe "`"$env:VST\Lente.vst3`" window 6" -PassThru -NoNewWindow -RedirectStandardOutput r/window.txt; $null = $p.Handle; Start-Sleep 6; pwsh tools/screen.ps1 r/window.png
+          $p.WaitForExit(); Get-Content r/window.txt; exit $p.ExitCode
+      - name: Steinberg's validator
+        run: w/validator.exe -e "$env:VST\Lente.vst3" | Select-Object -Last 12; exit $LASTEXITCODE
+      - name: pluginval, strictest level
+        run: |
+          curl.exe -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip; Expand-Archive pv.zip pv
+          $p = Start-Process pv/pluginval.exe "--strictness-level 10 --validate `"$env:VST\Lente.vst3`"" -PassThru -NoNewWindow -RedirectStandardOutput r/pluginval.txt; $null = $p.Handle; $p.WaitForExit(); Get-Content r/pluginval.txt -Tail 25; exit $p.ExitCode
+      - name: Open the 2.0.0 project in REAPER
+        run: |
+          $env:LENTE_DIR = "$pwd\r" -replace '\\','/'; $env:LENTE_MODE = 'open'; $env:LENTE_FX = 'VST3:Lente'
+          $p = Start-Process 'C:\Program Files\REAPER (x64)\reaper.exe' '-nosplash','tools\reaper.lua' -PassThru
+          foreach ($i in 1..90) { Start-Sleep 1; if ((Test-Path r/open.txt) -and (Select-String 'done|FAIL' r/open.txt)) { break } }; Start-Sleep 5; pwsh tools/screen.ps1 r/reaper.png
+          Stop-Process $p; Get-Content r/open.txt; if (!(Select-String '^done' r/open.txt) -or (Select-String FAIL r/open.txt)) { exit 1 }
+          python tools/wav.py same r/make.wav r/open.wav; exit $LASTEXITCODE
+      - name: Uninstall
+        run: Start-Process 'C:\Program Files\Lente\Uninstall.exe' /S -Wait; Start-Sleep 4; if (Test-Path "$env:VST\Lente.vst3") { 'FAIL still there'; exit 1 }; 'ok   gone'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: results-${{ matrix.os }}, path: r }
+
+  mac:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env: { AU: Library/Audio/Plug-Ins/Components/Lente.component }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install 2.0.0
+        run: |
+          mkdir r; curl -sfLo old.pkg "$OLD/Lente-2.0.0.pkg"; installer -pkg old.pkg -target CurrentUserHomeDirectory; cp -R ~/"$AU" old.component; defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString
+      - name: Build, and run Lente's own checks
+        run: OLD=$PWD/old.component ./build.sh test; cp build/mac/view.png build/mac/hosttest.txt r/
+      - name: Set up REAPER
+        run: |
+          p=$(curl -sfL https://www.reaper.fm/download.php | grep -oE 'files/[0-9.x]+/reaper[0-9]+_universal\.dmg' | head -1); curl -sfLo reaper.dmg "https://www.reaper.fm/$p"
+          yes | PAGER=cat hdiutil attach reaper.dmg -nobrowse -mountpoint /tmp/reaper > /dev/null; cp -R /tmp/reaper/REAPER.app /Applications/; mkdir -p ~/"Library/Application Support/REAPER"
+          printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini"; python3 tools/wav.py make r/in.wav
+          cat > reaper.sh <<'S'
+          export LENTE_DIR=$PWD/r LENTE_MODE=$1 LENTE_FX=AU:Lente; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash "$PWD/tools/reaper.lua" > /dev/null 2>&1 & p=$!
+          for i in $(seq 90); do sleep 1; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
+          S
+      - name: Make a REAPER project with 2.0.0
+        run: bash reaper.sh make
+      - name: Update to the new version
+        run: |
+          V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); installer -pkg build/mac/Lente-$V.pkg -target CurrentUserHomeDirectory; sleep 5
+          find ~/Library/Audio /Library/Audio -iname 'lente*' -maxdepth 4; test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = "$V"; echo "ok   exactly one Lente, version $V"
+          auval -a 2>/dev/null | grep Lent; test "$(auval -a 2>/dev/null | grep -c Lent)" -eq 1
+      - name: Apple's validator
+        run: auval -strict -v aufx Lent Dvis > r/auval.txt 2>&1; e=$?; tail -12 r/auval.txt; exit $e
+      - name: pluginval, strictest level
+        run: curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$AU" > r/pluginval.txt 2>&1; e=$?; tail -25 r/pluginval.txt; exit $e
+      - name: Open the 2.0.0 project in REAPER
+        run: bash reaper.sh open && python3 tools/wav.py same r/make.wav r/open.wav
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "results-${{ matrix.os }}", path: r }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "installer-${{ matrix.os }}", path: build/mac/*.pkg }

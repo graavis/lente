@@ -18,7 +18,7 @@ using namespace lente;
 enum : AudioUnitPropertyID { kLenteProp_Snapshot = 64001 };
 struct UiSnapshot { Snapshot s; SInt32 preset; };
 
-@interface LenteViewFactory_2 : NSObject <AUCocoaUIBase>
+@interface LenteViewFactory_21 : NSObject <AUCocoaUIBase>
 @end
 
 namespace {
@@ -171,7 +171,7 @@ OSStatus getProperty(void* self, AudioUnitPropertyID id, AudioUnitScope scope, A
         case kAudioUnitProperty_BypassEffect: *(UInt32*)out = u->engine.bypass(); break;
         case kAudioUnitProperty_OfflineRender: *(UInt32*)out = u->offline; break;
         case kAudioUnitProperty_InPlaceProcessing: *(UInt32*)out = 0; break;
-        case kAudioUnitProperty_CocoaUI: { auto* v = (AudioUnitCocoaViewInfo*)out; v->mCocoaAUViewBundleLocation = (CFURLRef)CFBridgingRetain([NSBundle bundleForClass:[LenteViewFactory_2 class]].bundleURL); v->mCocoaAUViewClass[0] = CFSTR("LenteViewFactory_2"); break; }
+        case kAudioUnitProperty_CocoaUI: { auto* v = (AudioUnitCocoaViewInfo*)out; v->mCocoaAUViewBundleLocation = (CFURLRef)CFBridgingRetain([NSBundle bundleForClass:[LenteViewFactory_21 class]].bundleURL); v->mCocoaAUViewClass[0] = CFSTR("LenteViewFactory_21"); break; }
         case kLenteProp_Snapshot: { auto* s = (UiSnapshot*)out; u->engine.snapshot(s->s); s->preset = u->present.presetNumber; break; }
         default: return kAudioUnitErr_InvalidProperty;
     } }
@@ -344,12 +344,12 @@ struct UnitHost final : ViewHost {
 } // namespace
 
 // A small layer over one of the moving places. The graphics chip reads its picture straight from shared memory, so the window under it is left alone.
-@interface LentePane_2 : CALayer
+@interface LentePane_21 : CALayer
 - (IRect)at;
 - (void)place:(IRect)at scale:(double)k;
 - (void)show:(const Canvas&)c;
 @end
-@implementation LentePane_2 { IOSurface* _pictures[3]; int _next; IRect _at; }
+@implementation LentePane_21 { IOSurface* _pictures[3]; int _next; IRect _at; }
 - (id<CAAction>)actionForKey:(NSString*)key { return nil; } // no fades between frames
 - (IRect)at { return _at; }
 - (void)place:(IRect)at scale:(double)k {
@@ -368,10 +368,10 @@ struct UnitHost final : ViewHost {
 }
 @end
 
-@interface LenteView_2 : NSView
+@interface LenteView_21 : NSView
 - (instancetype)initWithUnit:(AudioUnit)unit;
 @end
-@implementation LenteView_2 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; id _link; LentePane_2* _panes[View::kNumMoving]; }
+@implementation LenteView_21 { std::unique_ptr<UnitHost> _host; std::unique_ptr<View> _view; NSTimer* _timer; CFTimeInterval _last; NSTrackingArea* _area; id _link; LentePane_21* _panes[View::kNumMoving]; }
 - (instancetype)initWithUnit:(AudioUnit)unit {
     if (!(self = [super initWithFrame:NSMakeRect(0, 0, View::kWidth, View::kHeight)])) return nil;
     _host = std::make_unique<UnitHost>(unit); _view = std::make_unique<View>(*_host, 2); self.wantsLayer = YES; self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay; return self;
@@ -386,7 +386,7 @@ struct UnitHost final : ViewHost {
 - (void)fit {
     const double k = self.pixels; const int w = int(std::lround(self.bounds.size.width * k)), h = int(std::lround(self.bounds.size.height * k));
     if (w > 0 && h > 0 && (w != _view->image().w || h != _view->image().h)) {
-        _view->resize(w, h); for (int i = 0; i < View::kNumMoving; ++i) { if (!_panes[i]) { _panes[i] = [LentePane_2 layer]; [self.layer addSublayer:_panes[i]]; } [_panes[i] place:_view->moving(i) scale:k]; }
+        _view->resize(w, h); for (int i = 0; i < View::kNumMoving; ++i) { if (!_panes[i]) { _panes[i] = [LentePane_21 layer]; [self.layer addSublayer:_panes[i]]; } [_panes[i] place:_view->moving(i) scale:k]; }
         [self step:0]; [self setNeedsDisplay:YES];
     }
 }
@@ -394,13 +394,13 @@ struct UnitHost final : ViewHost {
 - (void)viewDidChangeBackingProperties { [super viewDidChangeBackingProperties]; if (self.window) [self fit]; }
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow]; [self rest]; if (!self.window) { _view->up(); return; }
-    [self fit]; _last = CACurrentMediaTime(); __weak LenteView_2* weak = self;
+    [self fit]; _last = CACurrentMediaTime(); __weak LenteView_21* weak = self;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
     if (@available(macOS 14, *)) { // in step with the screen
         CADisplayLink* link = [self displayLinkWithTarget:self selector:@selector(nextFrame)]; link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60); [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes]; _link = link; return;
     }
 #endif
-    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_2* s = weak; if (s) [s nextFrame]; else [t invalidate]; }];
+    _timer = [NSTimer timerWithTimeInterval:View::kFrame repeats:YES block:^(NSTimer* t) { LenteView_21* s = weak; if (s) [s nextFrame]; else [t invalidate]; }];
     _timer.tolerance = .003; [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
 - (void)rest { [_timer invalidate]; _timer = nil; [_link invalidate]; _link = nil; }
@@ -448,8 +448,8 @@ struct UnitHost final : ViewHost {
 }
 @end
 
-@implementation LenteViewFactory_2
+@implementation LenteViewFactory_21
 - (unsigned)interfaceVersion { return 0; }
 - (NSString*)description { return @"Lente"; }
-- (NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)size { return [[LenteView_2 alloc] initWithUnit:unit]; }
+- (NSView*)uiViewForAudioUnit:(AudioUnit)unit withSize:(NSSize)size { return [[LenteView_21 alloc] initWithUnit:unit]; }
 @end

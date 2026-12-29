@@ -95,12 +95,12 @@ public:
             }
             return std::sqrt(best) - hw; }, [&](float, float) { return c; });
     }
-    // A glowing line y(x), quick enough to draw 60 times a second. `y` holds its height at the middle of every column of `area`, plus one more on either side.
+    // A line y(x), with a glow if `glow` is not 0, quick enough to draw 60 times a second. `y` holds its height at the middle of every column of `area`, plus one more on either side.
     void ribbon(const IRect& area, const float* y, float width, Color c, float glow, Color glowColor) {
         const int n = area.x1 - area.x0, cell = std::max(1, int(scale + .5f)), step = 3 * cell, reach = int(std::ceil((width / 2 + glow) * scale / float(step))); const float half = width / 2 * scale, soft = glow * scale; // in pixels from here on
         // the glow is soft, so it is worked out for cells of a point each, from its distance to short straight pieces of the line
         std::vector<float> nearest;
-        for (int cx = 0; cx < n; cx += cell) {
+        for (int cx = 0; cx < n && glow > 0; cx += cell) {
             const int m = cx / step, from = std::max(0, m - reach), to = std::min((n - 1) / step - 1, m + reach); float lo = 1e9f, hi = -1e9f; const float px_ = float(cx) + float(cell) / 2;
             for (int i = from; i <= to + 1; ++i) { const float v = y[1 + i * step] * scale; lo = std::min(lo, v); hi = std::max(hi, v); }
             const int x0 = std::max(clip.x0, area.x0 + cx), x1 = std::min(clip.x1, std::min(area.x1, area.x0 + cx + cell));
@@ -125,7 +125,7 @@ public:
     enum Align { Left, Center, Right };
     float textWidth(const Font& f, float size, const std::string& s) const {
         const float k = stbtt_ScaleForMappingEmToPixels(&f.f_, size); float x = 0;
-        for (size_t i = 0; i < s.size();) { int a, b; stbtt_GetCodepointHMetrics(&f.f_, next(s, i), &a, &b); x += float(a) * k; } return x;
+        for (size_t i = 0; i < s.size();) { int a, b; const int cp = next(s, i); stbtt_GetCodepointHMetrics(&f.f_, cp, &a, &b); x += float(a + kern(f, cp, s, i)) * k; } return x;
     }
     void text(const Font& f, float size, float x, float baseline, const std::string& s, Color c, Align align = Center) {
         if (align != Left) x -= textWidth(f, size, s) * (align == Center ? .5f : 1);
@@ -140,10 +140,11 @@ public:
                 for (int gy = std::max(0, clip.y0 - oy); gy < std::min(gh, clip.y1 - oy); ++gy) for (int gx = std::max(0, clip.x0 - ox); gx < std::min(gw, clip.x1 - ox); ++gx)
                     if (int v = glyph_[size_t(gy) * size_t(gw) + size_t(gx)]) blend(px[size_t(oy + gy) * size_t(w) + size_t(ox + gx)], c, c.a * float(v) / 255.f);
             }
-            at += float(a) * k;
+            at += float(a + kern(f, cp, s, i)) * k;
         }
     }
 private:
+    static int kern(const Font& f, int cp, const std::string& s, size_t i) { return i < s.size() ? stbtt_GetCodepointKernAdvance(&f.f_, cp, next(s, i)) : 0; }
     static int next(const std::string& s, size_t& i) { // UTF-8, as far as this window needs it
         const auto c = static_cast<unsigned char>(s[i++]); if (c < 0x80) return c;
         const int more = c >= 0xE0 ? 2 : 1; int v = c & (more == 2 ? 15 : 31); for (int k = 0; k < more && i < s.size(); ++k) v = v << 6 | (static_cast<unsigned char>(s[i++]) & 63); return v;

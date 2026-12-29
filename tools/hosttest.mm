@@ -1,5 +1,5 @@
 // A tiny host: loads a Lente.component straight from its folder, works it the way Logic does and saves a picture.
-//   hosttest <Lente.component> <out dir> [Lente.component 1.0]     with the old one, also checks that its saved settings open
+//   hosttest <Lente.component> <out dir> [older Lente.component]     with the old one, also checks that its saved settings open
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioUnit/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
@@ -40,12 +40,12 @@ int main(int argc, char** argv) { @autoreleasepool {
     for (int i = 0; i < lente::kNumParams; ++i) OK(AudioUnitSetParameter(au, UInt32(i), 0, 0, lente::fromNorm(i, .37), 0));
     CFPropertyListRef st; z = sizeof st; OK(AudioUnitGetProperty(au, kAudioUnitProperty_ClassInfo, 0, 0, &st, &z)); for (int i = 0; i < lente::kNumParams; ++i) OK(AudioUnitSetParameter(au, UInt32(i), 0, 0, lente::kParams[i].min, 0));
     OK(AudioUnitSetProperty(au, kAudioUnitProperty_ClassInfo, 0, 0, &st, sizeof st)); bool same = true; for (int i = 0; i < lente::kNumParams; ++i) if (get(au, i) != lente::fromNorm(i, .37)) same = false; expect(same, "saved state comes back exactly");
-    if (argc > 3) { // settings saved by the real 1.0
-        AudioUnit old = load(@(argv[3]), 'Tst1'); expect(old != nullptr, "Lente 1.0 loads"); if (old) {
+    if (argc > 3) { // settings saved by a real older version
+        AudioUnit old = load(@(argv[3]), 'Tst1'); expect(old != nullptr, "the older Lente loads"); if (old) {
             for (int i = 0; i < lente::kNumParams; ++i) OK(AudioUnitSetParameter(old, UInt32(i), 0, 0, lente::fromNorm(i, .61), 0));
-            CFPropertyListRef os; z = sizeof os; OK(AudioUnitGetProperty(old, kAudioUnitProperty_ClassInfo, 0, 0, &os, &z)); NSMutableDictionary* m = [(__bridge NSDictionary*)os mutableCopy]; printf("     1.0 saved: %s\n", [[[m allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "].UTF8String);
+            CFPropertyListRef os; z = sizeof os; OK(AudioUnitGetProperty(old, kAudioUnitProperty_ClassInfo, 0, 0, &os, &z)); NSMutableDictionary* m = [(__bridge NSDictionary*)os mutableCopy]; printf("     it saved: %s\n", [[[m allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "].UTF8String);
             m[@kAUPresetManufacturerKey] = @(UInt32('Tst2')); CFPropertyListRef q = (__bridge CFPropertyListRef)m; OSStatus e = AudioUnitSetProperty(au, kAudioUnitProperty_ClassInfo, 0, 0, &q, sizeof q); same = e == noErr;
-            for (int i = 0; i < lente::kNumParams; ++i) if (std::fabs(get(au, i) - get(old, i)) > 1e-5) { same = false; printf("     %s: %g, was %g\n", lente::kParams[i].key, get(au, i), get(old, i)); } expect(same, "settings saved by 1.0 open with every value");
+            for (int i = 0; i < lente::kNumParams; ++i) if (std::fabs(get(au, i) - get(old, i)) > 1e-5) { same = false; printf("     %s: %g, was %g\n", lente::kParams[i].key, get(au, i), get(old, i)); } expect(same, "settings saved by the older version open with every value");
             OK(AudioComponentInstanceDispose(old)); }
     }
     // the window
@@ -56,9 +56,10 @@ int main(int argc, char** argv) { @autoreleasepool {
     spin(1, nil); const clock_t c0 = clock(); spin(3, nil); printf("     the window uses %.1f%% of one core with audio stopped\n", double(clock() - c0) / CLOCKS_PER_SEC / 3 * 100);
     const clock_t c1 = clock(); spin(6, au); printf("     and with the audio engine, %.1f%% while playing\n", double(clock() - c1) / CLOCKS_PER_SEC / 6 * 100);
     auto mouse = [&](NSEventType t, double x, double y, int clicks) { return [NSEvent mouseEventWithType:t location:NSMakePoint(x, 548 - y) modifierFlags:0 timestamp:0 windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1]; };
-    [view mouseDown:mouse(NSEventTypeLeftMouseDown, 94, 352, 1)]; [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, 94, 300, 1)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 94, 300, 1)]; expect(get(au, lente::P_DRIVE) > 12, "dragging a knob turns it");
-    [view mouseDown:mouse(NSEventTypeLeftMouseDown, 94, 352, 2)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 94, 352, 2)]; expect(get(au, lente::P_DRIVE) == 6, "double click resets it");
-    [view mouseDown:mouse(NSEventTypeLeftMouseDown, 94, 352, 1)]; [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, 94, 337, 1)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 94, 337, 1)]; spin(.3, au);
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, 102, 373, 1)]; [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, 102, 321, 1)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 102, 321, 1)]; expect(get(au, lente::P_DRIVE) > 12, "dragging a knob turns it");
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, 102, 373, 2)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 102, 373, 2)]; expect(get(au, lente::P_DRIVE) == 6, "double click resets it");
+    [view mouseDown:mouse(NSEventTypeLeftMouseDown, 102, 373, 1)]; [view mouseDragged:mouse(NSEventTypeLeftMouseDragged, 102, 358, 1)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 102, 358, 1)]; for (int want : {1, 0}) { [view mouseDown:mouse(NSEventTypeLeftMouseDown, 430, 264, 1)]; [view mouseUp:mouse(NSEventTypeLeftMouseUp, 430, 264, 1)]; expect(get(au, lente::P_STOP) == want, want ? "the tape stop button stops" : "and starts again"); spin(1.5, au); }
+    spin(3, au);
     NSBitmapImageRep* rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds]; [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep]; [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[dir stringByAppendingPathComponent:@"view.png"] atomically:YES]; printf("     picture: %ld x %ld pixels\n", long(rep.pixelsWide), long(rep.pixelsHigh));
     [win setContentView:nil]; view = nil; spin(.2, nil);
     // a mono track
