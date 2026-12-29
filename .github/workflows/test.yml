@@ -104,7 +104,8 @@ jobs:
           mkdir r; curl -sfLo old.pkg "$OLD/Lente-2.0.0.pkg"; installer -pkg old.pkg -target CurrentUserHomeDirectory; cp -R ~/"$AU" old.component; defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString
       - name: Build, and run Lente's own checks
         run: OLD=$PWD/old.component ./build.sh test; cp build/mac/view.png build/mac/hosttest.txt r/
-      - name: Set up REAPER
+      - name: Set up REAPER # not on Intel: there it stops at start to ask for an administrator's password, for a ReWire driver
+        if: matrix.os == 'macos-15'
         run: |
           p=$(curl -sfL https://www.reaper.fm/download.php | grep -oE 'files/[0-9.x]+/reaper[0-9]+_universal\.dmg' | head -1); curl -sfLo reaper.dmg "https://www.reaper.fm/$p"
           yes | PAGER=cat hdiutil attach reaper.dmg -nobrowse -mountpoint /tmp/reaper > /dev/null; cp -R /tmp/reaper/REAPER.app /Applications/; mkdir -p ~/"Library/Application Support/REAPER/Scripts"; cp tools/reaper.lua ~/"Library/Application Support/REAPER/Scripts/__startup.lua" # REAPER runs this by itself when it starts
@@ -114,6 +115,7 @@ jobs:
           for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; if ! grep -q done r/$1.txt 2>/dev/null; then osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose (count of windows) > 0)' || true; sample $p 1 -mayDie 2>/dev/null | grep -A40 'Thread_.*main' | cut -c1-150 | head -45; fi; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
           S
       - name: Make a REAPER project with 2.0.0
+        if: matrix.os == 'macos-15'
         run: bash reaper.sh make
       - name: Update to the new version
         if: ${{ !cancelled() }}
@@ -133,7 +135,7 @@ jobs:
           V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); installer -pkg downloads/Lente-$V.pkg -target CurrentUserHomeDirectory; sleep 3
           test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = $V; auval -strict -v aufx Lent Dvis | tail -3; echo "ok   the installer in downloads"
       - name: Open the 2.0.0 project in REAPER
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav
       - if: always()
         uses: actions/upload-artifact@v4
