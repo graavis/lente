@@ -186,11 +186,11 @@ jobs:
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav # REAPER on the Mac starts the random wobble differently each time, also with 2.0.0 itself (make2), so this compares without it
       - name: The VST3 in REAPER, make a project and open it again
-        # Not the "-steady" renders here: REAPER hands a VST3 the turned knobs a moment into the render, so its first second still holds a little of the old wobble
+        # Without the random wobble, as above. REAPER hands a VST3 the turned knobs a moment into the render, so the first second still holds some of the old wobble and is left out
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: |
           printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini" # forget the last project, which it would open again and which moves away here
-          mv r au; mkdir r; cp au/in.wav r/; e=0; bash reaper.sh make VST3:Lente && bash reaper.sh open VST3:Lente && python3 tools/wav.py same r/make.wav r/open.wav && grep -q 'loaded as VST3' r/open.txt || e=1
+          mv r au; mkdir r; cp au/in.wav r/; e=0; bash reaper.sh make VST3:Lente && bash reaper.sh open VST3:Lente && python3 tools/wav.py same r/make-steady.wav r/open-steady.wav 1 && grep -q 'loaded as VST3' r/open.txt || e=1
           mv r au/vst3; mv au r; exit $e
       - if: always()
         uses: actions/upload-artifact@v4
