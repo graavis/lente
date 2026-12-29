@@ -1,7 +1,7 @@
 # Builds every version and tries them on real Windows, Mac and Linux machines: as an update over 2.0.0, in Lente's own test hosts,
 # in Steinberg's and Apple's validators, in pluginval (which loads plug-ins the way JUCE-based music apps do) and in REAPER.
 name: Test
-on: [push, workflow_dispatch]
+on: { push: { branches-ignore: [release] }, workflow_dispatch: null, workflow_call: null } # release.yml runs this too, and publishes the installers made here
 permissions: { contents: read }
 env: { OLD: "https://github.com/graavis/lente/raw/d5943fa/downloads" }
 jobs:
@@ -79,12 +79,6 @@ jobs:
           . ./tools/windows.ps1; foreach ($i in 1..60) { Start-Sleep 1; [W]::No($p.Id); if ((Test-Path r/open.txt) -and (Select-String 'done|FAIL' r/open.txt)) { break } }; Start-Sleep 5; pwsh tools/screen.ps1 r/reaper.png; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
           Stop-Process $p; Get-Content r/open.txt; if (!(Select-String '^done' r/open.txt) -or (Select-String FAIL r/open.txt)) { exit 1 }
           python tools/wav.py same r/make.wav r/open.wav; exit $LASTEXITCODE
-      - name: The installer in downloads
-        if: ${{ !cancelled() }}
-        run: |
-          $want = (Select-String '"(.*)"' src/Version.h).Matches[0].Groups[1].Value; Expand-Archive "downloads/Lente-$want-Windows.zip" new; Start-Process (Get-ChildItem new -Recurse -Filter *Setup.exe).FullName /S -Wait
-          $a = (Get-FileHash (Get-ChildItem new -Recurse -File -Filter Lente.vst3).FullName).Hash; if ($a -ne (Get-FileHash "$env:VST\Lente.vst3\Contents\x86_64-win\Lente.vst3").Hash) { 'FAIL not installed'; exit 1 }
-          w/hosttest.exe "$env:VST\Lente.vst3" check r/old.state; exit $LASTEXITCODE
       - name: Uninstall
         if: ${{ !cancelled() }}
         run: Start-Process 'C:\Program Files\Lente\Uninstall.exe' /S -Wait; Start-Sleep 4; if (Test-Path "$env:VST\Lente.vst3") { 'FAIL still there'; exit 1 }; 'ok   gone'
@@ -141,9 +135,6 @@ jobs:
           done
           n=$(convert r/reaper-open.png -fill black +opaque '#ffbe2e' -fill white -opaque '#ffbe2e' -format '%[fx:int(mean*w*h)]' info:); test "$n" -gt 100000 && echo "ok   REAPER shows the window: $n yellow pixels" || { echo "FAIL no window in REAPER: $n yellow pixels"; exit 1; }
           python3 tools/wav.py same r/make.wav r/open.wav
-      - name: The download
-        if: ${{ !cancelled() }}
-        run: V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); mkdir d; tar -xf downloads/Lente-$V-Linux.tar.gz -C d; d/Lente-$V-Linux/install.sh; linux/hosttest ~/.vst3/Lente.vst3 check | tail -3
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
@@ -185,11 +176,6 @@ jobs:
       - name: pluginval, strictest level
         if: ${{ !cancelled() }}
         run: curl -sfLo pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip; unzip -q pv.zip; pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate ~/"$AU" > r/pluginval.txt 2>&1; e=$?; tail -25 r/pluginval.txt; exit $e
-      - name: The installer in downloads
-        if: ${{ !cancelled() }}
-        run: |
-          V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); installer -pkg downloads/Lente-$V.pkg -target CurrentUserHomeDirectory; sleep 3
-          test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = $V; auval -strict -v aufx Lent Dvis | tail -3; echo "ok   the installer in downloads"
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make.wav r/open.wav

@@ -1,0 +1,60 @@
+# Publishes a new version of Lente. Push it to the branch "release", with a higher number in src/Version.h and its notes in CHANGELOG.md.
+# The order matters: Lente on people's computers reads src/Version.h on main and tells them when that number goes up,
+# so main moves last, once the tests have passed and the installers can be downloaded.
+name: Release
+on: { push: { branches: [release] } }
+permissions: { contents: read }
+concurrency: { group: release }
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Ready to be released?
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          no() { echo "::error::$1"; exit 1; }
+          V=$(sed -n 's/.*LENTE_VERSION "\(.*\)"/\1/p' src/Version.h)
+          [[ $V =~ ^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}$ ]] || no "The version in src/Version.h should look like 2.3.0, not '$V'."
+          test -n "$(tools/notes.sh "$V" | tr -d '[:space:]')" || no "CHANGELOG.md has no notes under '## $V'."
+          git merge-base --is-ancestor origin/main HEAD || no "main has commits that are not in release. Merge main in and push again."
+          git diff --quiet origin/main HEAD -- .github/workflows || no "Push changes to .github/workflows to main first: GitHub does not let this job do it."
+          old=$(git tag -l 'v*' | sed s/^v// | sort -V | tail -1)
+          test -z "$old" || { test "$old" != "$V" && test "$(printf '%s\n' "$old" "$V" | sort -V | tail -1)" = "$V"; } || no "$V is not newer than $old, which is already out. Raise the number in src/Version.h."
+          echo "ok   $V can go out, after ${old:-nothing}"
+
+  test:
+    needs: check
+    uses: ./.github/workflows/test.yml
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { path: a }
+      - name: Collect the installers that were tested
+        run: |
+          V=$(sed -n 's/.*LENTE_VERSION "\(.*\)"/\1/p' src/Version.h); echo "V=$V" >> "$GITHUB_ENV"
+          W="Lente-$V-Windows"; mkdir out "$W"; cp -R "a/windows/Lente $V Setup.exe" a/windows/Lente.vst3 "$W/"; sed "s/@VERSION@/$V/" win/README.txt > "$W/README.txt"
+          # The names have no version in them, so that the links in the README always lead to the newest one.
+          zip -qr out/Lente-Windows.zip "$W"; cp "a/installer-macos-15/Lente-$V.pkg" out/Lente-Mac.pkg
+          tar -xf a/linux/linux.tar.gz; cp "linux/Lente-$V-Linux.tar.gz" out/Lente-Linux.tar.gz; sha256sum out/*
+      - name: Publish the release
+        run: |
+          git fetch -q origin main; git merge-base --is-ancestor origin/main HEAD || { echo "::error::main has moved since the check. Merge it in and push again."; exit 1; }
+          if [ "$(gh release view "v$V" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then echo "v$V is out already"; # this job was run again
+          else gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Lente $V" --notes "$(tools/notes.sh "$V")" --latest; fi
+      - name: Can everyone download it?
+        run: |
+          mkdir got; for f in Lente-Mac.pkg Lente-Windows.zip Lente-Linux.tar.gz; do
+            for i in $(seq 12); do curl -sfLo got/$f "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$f" && gh release download "v$V" -p $f -O - | cmp - got/$f && continue 2; sleep 10; done
+            echo "::error::$f cannot be downloaded"; exit 1
+          done; echo "ok   all three installers"
+      - name: Move main, which turns on the notice in Lente
+        run: git push origin HEAD:main

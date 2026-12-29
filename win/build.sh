@@ -27,7 +27,7 @@ for f in "${COMMON[@]}"; do cc "$f" -w; done; COMMON_O=("${OBJS[@]}")
 for f in "$P"/main/{dllmain,pluginfactory,moduleinit}.cpp "$P"/vst/{vstcomponentbase,vstsinglecomponenteffect,vstbus,vstparameters}.cpp; do cc "$f" -w; done
 for f in ../vst3/LenteVst3.cpp LenteWindow.cpp LenteUpdates.cpp; do cc "$f" "$WARN"; done
 compile
-x86_64-w64-mingw32-windres lente.rc "$O/lente.res.o"
+x86_64-w64-mingw32-windres -DLENTE_NUMBERS="${VER//./,},0" lente.rc "$O/lente.res.o"
 B="$OUT/Lente.vst3"; rm -rf "$B"; mkdir -p "$B/Contents/x86_64-win" "$B/Contents/Resources"
 $CXX -shared $LINK -o "$B/Contents/x86_64-win/Lente.vst3" "${OBJS[@]}" "$O/lente.res.o" -lole32 -luuid -lgdi32 -luser32 -lwinhttp -lshell32 -ladvapi32
 cat ../LICENSE <(echo) ../THIRD-PARTY-LICENSES.txt > "$B/Contents/Resources/Licenses.txt" # update that file when the SDK or the compiler changes

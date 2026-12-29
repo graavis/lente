@@ -10,7 +10,7 @@ rm -rf "$B"; mkdir -p "$C/Contents/MacOS" "$C/Contents/Resources" "$B/res"
 FLAGS="-std=c++17 -O2 -fobjc-arc -fvisibility=hidden -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -Wall"
 FW="-framework AudioToolbox -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework IOSurface -framework Cocoa"
 clang++ $FLAGS -bundle src/LenteAU.mm -o "$C/Contents/MacOS/Lente" $FW
-cp pkg/Info.plist "$C/Contents/Info.plist"; printf 'BNDL????' > "$C/Contents/PkgInfo"
+IFS=. read -r a b c <<< "$VER"; sed "s/@VERSION@/$VER/; s/@NUMBER@/$((a << 16 | b << 8 | c))/" pkg/Info.plist > "$C/Contents/Info.plist"; printf 'BNDL????' > "$C/Contents/PkgInfo"
 cat LICENSE <(echo) THIRD-PARTY-LICENSES.txt > "$C/Contents/Resources/Licenses.txt"
 chmod 755 pkg/scripts/postinstall # the installer fails if this is not executable
 codesign --force --timestamp=none -s "${SIGN_APP:--}" "$C"; codesign --verify --strict "$C"
