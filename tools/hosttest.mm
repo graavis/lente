@@ -4,6 +4,7 @@
 #import <AudioUnit/AUCocoaUIView.h>
 #import <Cocoa/Cocoa.h>
 #include "../src/LenteParams.h"
+#include <algorithm>
 #include <vector>
 #define OK(x) do { OSStatus e_ = (x); if (e_) { printf("FAIL %s -> %d\n", #x, int(e_)); exit(1); } } while (0)
 static void expect(bool ok, const char* what) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); }
@@ -27,6 +28,13 @@ static double play(AudioUnit au, double seconds, UInt32 channels = 2) {
     return std::sqrt(e / 512);
 }
 static void spin(double s, AudioUnit au) { NSDate* end = [NSDate dateWithTimeIntervalSinceNow:s]; while (end.timeIntervalSinceNow > 0) { if (au) play(au, .0117); NSDate* next = [NSDate dateWithTimeIntervalSinceNow:.011]; while (NSEvent* e = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:next inMode:NSDefaultRunLoopMode dequeue:YES]) [NSApp sendEvent:e]; } } // as an app does; without its events macOS counts the window as hidden, and nothing moves
+static std::vector<float> render(AudioUnit au) { // 10 s of one fixed sound, straight after loading, with every control in use
+    AURenderCallbackStruct cb{feed, nullptr}; OK(AudioUnitSetProperty(au, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb)); for (int i = 0; i < lente::kNumParams - 1; ++i) OK(AudioUnitSetParameter(au, UInt32(i), 0, 0, lente::fromNorm(i, .61), 0));
+    OK(AudioUnitInitialize(au)); const double p = phase, t = sampleTime; phase = sampleTime = 0; static float L[512], R[512]; std::vector<float> all;
+    for (int k = 0; k < 861; ++k) { struct { AudioBufferList l; AudioBuffer extra; } b; b.l.mNumberBuffers = 2; b.l.mBuffers[0] = {1, 2048, L}; (&b.l.mBuffers[0])[1] = {1, 2048, R};
+        AudioTimeStamp ts{}; ts.mSampleTime = sampleTime; ts.mFlags = kAudioTimeStampSampleTimeValid; AudioUnitRenderActionFlags f = 0; OK(AudioUnitRender(au, &f, &ts, 0, 512, &b.l)); sampleTime += 512; all.insert(all.end(), L, L + 512); all.insert(all.end(), R, R + 512); }
+    phase = p; sampleTime = t; return all;
+}
 static float get(AudioUnit u, int id) { AudioUnitParameterValue v = -999; OK(AudioUnitGetParameter(u, UInt32(id), 0, 0, &v)); return v; }
 int main(int argc, char** argv) { @autoreleasepool {
     if (argc < 3) return 2;
@@ -46,7 +54,9 @@ int main(int argc, char** argv) { @autoreleasepool {
             CFPropertyListRef os; z = sizeof os; OK(AudioUnitGetProperty(old, kAudioUnitProperty_ClassInfo, 0, 0, &os, &z)); NSMutableDictionary* m = [(__bridge NSDictionary*)os mutableCopy]; printf("     it saved: %s\n", [[[m allKeys] sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "].UTF8String);
             m[@kAUPresetManufacturerKey] = @(UInt32('Tst2')); CFPropertyListRef q = (__bridge CFPropertyListRef)m; OSStatus e = AudioUnitSetProperty(au, kAudioUnitProperty_ClassInfo, 0, 0, &q, sizeof q); same = e == noErr;
             for (int i = 0; i < lente::kNumParams; ++i) if (std::fabs(get(au, i) - get(old, i)) > 1e-5) { same = false; printf("     %s: %g, was %g\n", lente::kParams[i].key, get(au, i), get(old, i)); } expect(same, "settings saved by the older version open with every value");
-            OK(AudioComponentInstanceDispose(old)); }
+            OK(AudioComponentInstanceDispose(old)); AudioUnit a = load(@(argv[3]), 'Tst3'), c = load(@(argv[1]), 'Tst4'); const std::vector<float> x = render(a), y = render(c); double worst = 0, sum = 0;
+            for (size_t i = 0; i < x.size(); ++i) { worst = std::max(worst, std::fabs(double(x[i]) - y[i])); sum += double(x[i]) * x[i]; } printf("     10 s through both: level %.4f, largest difference %g\n", std::sqrt(sum / x.size()), worst);
+            expect(sum > 1 && worst == 0, "the older version and this one make exactly the same sound"); OK(AudioComponentInstanceDispose(a)); OK(AudioComponentInstanceDispose(c)); }
     }
     // the window
     AudioUnitCocoaViewInfo info; z = sizeof info; OK(AudioUnitGetProperty(au, kAudioUnitProperty_CocoaUI, 0, 0, &info, &z)); NSBundle* b = [NSBundle bundleWithURL:(__bridge NSURL*)info.mCocoaAUViewBundleLocation]; Class cls = [b classNamed:(__bridge NSString*)info.mCocoaAUViewClass[0]];

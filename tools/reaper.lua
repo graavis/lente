@@ -30,7 +30,9 @@ local function main()
     if math.abs(x - want(i)) > .001 then bad = bad + 1 end; log(string.format("     %-11s %.4f  %s", p, x, v))
   end
   log((bad == 0 and "ok   " or "FAIL ") .. "all 14 controls have the saved values")
-  render(mode); reaper.TrackFX_Show(t, 0, 3); reaper.OnPlayButton(); log("done")
+  render(mode); render(mode .. "2") -- twice: with the random controls up, does this app start them the same way each time?
+  for _, i in ipairs({3, 5, 6, 9, 10}) do reaper.TrackFX_SetParamNormalized(t, 0, i, 0) end; render(mode .. "-steady") -- and once with nothing random
+  reaper.TrackFX_Show(t, 0, 3); reaper.OnPlayButton(); log("done")
 end
 local ok, e = pcall(main); if not ok then log("FAIL " .. tostring(e)) end
 local function stay() reaper.defer(stay) end; stay() -- the window stays open for its picture

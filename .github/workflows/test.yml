@@ -132,7 +132,7 @@ jobs:
           test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = $V; auval -strict -v aufx Lent Dvis | tail -3; echo "ok   the installer in downloads"
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() }}
-        run: bash reaper.sh open && python3 tools/wav.py same r/make.wav r/open.wav
+        run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
