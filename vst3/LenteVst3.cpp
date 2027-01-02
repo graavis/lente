@@ -248,6 +248,8 @@ tresult PLUGIN_API LenteView::attached(void* parent, FIDString type) {
 
 } // namespace
 
-BEGIN_FACTORY_DEF("Davis", "", "")
-    DEF_CLASS2(INLINE_UID_FROM_FUID(kLenteUID), PClassInfo::kManyInstances, kVstAudioEffectClass, "Lente", 0, "Fx|Distortion|Modulation", LENTE_VERSION, kVstVersionString, LenteVst3::create)
+#define LENTE_MAKER "internetadraugi" // plain letters only: some music apps garble others
+BEGIN_FACTORY_DEF(LENTE_MAKER, "", "")
+    // The installers find older copies by this ID inside the file: see win/tidy.cpp and linux/install.sh, which the tests try on every build.
+    { TUID id = INLINE_UID_FROM_FUID(kLenteUID); static PClassInfo2 lente(id, PClassInfo::kManyInstances, kVstAudioEffectClass, "Lente", 0, "Fx|Distortion|Modulation", LENTE_MAKER, LENTE_VERSION, kVstVersionString); gPluginFactory->registerClass(&lente, LenteVst3::create); }
 END_FACTORY

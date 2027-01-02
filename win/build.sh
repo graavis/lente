@@ -32,7 +32,8 @@ B="$OUT/Lente.vst3"; rm -rf "$B"; mkdir -p "$B/Contents/x86_64-win" "$B/Contents
 $CXX -shared $LINK -o "$B/Contents/x86_64-win/Lente.vst3" "${OBJS[@]}" "$O/lente.res.o" -lole32 -luuid -lgdi32 -luser32 -lwinhttp -lshell32 -ladvapi32
 cat ../LICENSE <(echo) ../THIRD-PARTY-LICENSES.txt > "$B/Contents/Resources/Licenses.txt" # update that file when the SDK or the compiler changes
 echo "built $B"
-makensis -V2 -DVER="$VER" -DBUNDLE="$B" -DOUT="$OUT/Lente $VER Setup.exe" installer.nsi; echo "built $OUT/Lente $VER Setup.exe"
+$CXX $FLAGS $WARN $LINK -municode -o "$OUT/tidy.exe" tidy.cpp -lshell32 -ladvapi32 -lole32
+makensis -V2 -DTIDY="$OUT/tidy.exe" -DVER="$VER" -DBUNDLE="$B" -DOUT="$OUT/Lente $VER Setup.exe" installer.nsi; echo "built $OUT/Lente $VER Setup.exe"
 
 if [ "${1:-}" = tests ]; then
   H=("$P"/common/{memorystream,readfile,commonstringconvert,threadchecker_win32}.cpp "$P"/vst/hosting/{module_win32,module,hostclasses,parameterchanges,eventlist,pluginterfacesupport,processdata,connectionproxy,plugprovider}.cpp "$P"/vst/vstpresetfile.cpp "$P"/vst/utility/{stringconvert,testing,vst2persistence}.cpp)

@@ -1,6 +1,5 @@
-# Publishes a new version of Lente. Push it to the branch "release", with a higher number in src/Version.h and its notes in CHANGELOG.md.
-# The order matters: Lente on people's computers reads src/Version.h on main and tells them when that number goes up,
-# so main moves last, once the tests have passed and the installers can be downloaded.
+# Prepares a new version of Lente as a draft release. Push it to the branch "release", with a higher number in src/Version.h and its notes in CHANGELOG.md.
+# Nobody else sees the draft, and main does not move. Pressing Publish on it starts released.yml, which turns on the notice in Lente.
 name: Release
 on: { push: { branches: [release] } }
 permissions: { contents: read }
@@ -28,7 +27,7 @@ jobs:
     needs: check
     uses: ./.github/workflows/test.yml
 
-  publish:
+  draft:
     needs: test
     runs-on: ubuntu-24.04
     permissions: { contents: write }
@@ -45,16 +44,12 @@ jobs:
           # The names have no version in them, so that the links in the README always lead to the newest one.
           zip -qr out/Lente-Windows.zip "$W"; cp "a/installer-macos-15/Lente-$V.pkg" out/Lente-Mac.pkg
           tar -xf a/linux/linux.tar.gz; cp "linux/Lente-$V-Linux.tar.gz" out/Lente-Linux.tar.gz; sha256sum out/*
-      - name: Publish the release
+      - name: Prepare the draft
         run: |
           git fetch -q origin main; git merge-base --is-ancestor origin/main HEAD || { echo "::error::main has moved since the check. Merge it in and push again."; exit 1; }
-          if [ "$(gh release view "v$V" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then echo "v$V is out already"; # this job was run again
-          else gh release create "v$V" out/* --target "$GITHUB_SHA" --title "Lente $V" --notes "$(tools/notes.sh "$V")" --latest; fi
-      - name: Can everyone download it?
-        run: |
-          mkdir got; for f in Lente-Mac.pkg Lente-Windows.zip Lente-Linux.tar.gz; do
-            for i in $(seq 12); do curl -sfLo got/$f "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$f" && gh release download "v$V" -p $f -O - | cmp - got/$f && continue 2; sleep 10; done
-            echo "::error::$f cannot be downloaded"; exit 1
-          done; echo "ok   all three installers"
-      - name: Move main, which turns on the notice in Lente
-        run: git push origin HEAD:main
+          draft=$(gh release view "v$V" --json isDraft -q .isDraft 2>/dev/null || true)
+          if [ "$draft" = false ]; then echo "::error::v$V is out already"; exit 1; fi
+          if [ "$draft" = true ]; then gh release delete "v$V" --yes; fi # an earlier draft of the same version
+          gh release create "v$V" out/* --draft --target "$GITHUB_SHA" --title "Lente $V" --notes "$(tools/notes.sh "$V")"
+      - name: Does the draft hold what was tested?
+        run: mkdir got; gh release download "v$V" -D got; diff -r out got; gh release view "v$V" --json isDraft,targetCommitish,url; echo "ok   all three installers"

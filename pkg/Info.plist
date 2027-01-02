@@ -16,7 +16,7 @@
     <key>type</key><string>aufx</string>
     <key>subtype</key><string>Lent</string>
     <key>manufacturer</key><string>Dvis</string>
-    <key>name</key><string>Dāvis: Lente</string>
+    <key>name</key><string>internetadraugi: Lente</string>
     <key>description</key><string>Tape saturation, wow and flutter</string>
     <key>version</key><integer>@NUMBER@</integer>
     <key>factoryFunction</key><string>LenteFactory</string>

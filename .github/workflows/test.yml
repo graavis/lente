@@ -1,9 +1,9 @@
-# Builds every version and tries them on real Windows, Mac and Linux machines: as an update over 2.0.0, in Lente's own test hosts,
+# Builds every version and tries them on real Windows, Mac and Linux machines: as an update over 2.0.0 and 2.3.0, with more old copies around, in Lente's own test hosts,
 # in Steinberg's and Apple's validators, in pluginval (which loads plug-ins the way JUCE-based music apps do) and in REAPER.
 name: Test
 on: { push: { branches-ignore: [release] }, workflow_dispatch: null, workflow_call: null } # release.yml runs this too, and publishes the installers made here
 permissions: { contents: read }
-env: { OLD: "https://github.com/graavis/lente/raw/d5943fa/downloads" }
+env: { OLD: "https://github.com/graavis/lente/raw/d5943fa/downloads", LAST: "https://github.com/graavis/lente/releases/download/v2.3.0" }
 jobs:
   build-windows:
     runs-on: ubuntu-24.04
@@ -43,18 +43,38 @@ jobs:
           mkdir "$env:APPDATA\REAPER\Scripts" -Force | Out-Null; Copy-Item tools/reaper.lua "$env:APPDATA\REAPER\Scripts\__startup.lua" # REAPER runs this by itself when it starts
           python tools/wav.py make r/in.wav
       - name: Make a REAPER project with 2.0.0
+        run: ./tools/reaper.ps1 make r
+      - name: Install 2.3.0, save settings and make a REAPER project with it
         run: |
-          $env:LENTE_DIR = "$pwd\r" -replace '\\','/'; $env:LENTE_MODE = 'make'; $env:LENTE_FX = 'VST3:Lente'
-          $p = Start-Process 'C:\Program Files\REAPER (x64)\reaper.exe' '-nosplash' -PassThru
-          . ./tools/windows.ps1; foreach ($i in 1..60) { Start-Sleep 1; [W]::No($p.Id); if ((Test-Path r/make.txt) -and (Select-String 'done|FAIL' r/make.txt)) { break } }; Start-Sleep 3; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
-          Stop-Process $p; Get-Content r/make.txt; if (!(Select-String '^done' r/make.txt) -or (Select-String FAIL r/make.txt)) { exit 1 }
+          mkdir r/230 | Out-Null; Copy-Item r/in.wav r/230; curl.exe -sfLo last.zip "$env:LAST/Lente-Windows.zip"; Expand-Archive last.zip last
+          Start-Process (Get-ChildItem last -Recurse -Filter *Setup.exe).FullName /S -Wait; w/hosttest.exe "$env:VST\Lente.vst3" names Davis | Select-Object -First 1
+          w/hosttest.exe "$env:VST\Lente.vst3" save r/230/state; if ($LASTEXITCODE) { exit 1 }; ./tools/reaper.ps1 make r/230
+      - name: Put more old copies, presets and another plug-in around
+        run: |
+          $old = "$env:VST\Lente.vst3"; $user = "$env:LOCALAPPDATA\Programs\Common\VST3"; $docs = [Environment]::GetFolderPath('MyDocuments') + '\VST3 Presets'
+          mkdir "$env:VST\Davis",$user,'C:\Program Files (x86)\Common Files\VST3',"$docs\Davis\Lente\sub","$docs\Davis\Other","$docs\internetadraugi\Lente" -Force | Out-Null
+          Copy-Item "$old\Contents\x86_64-win\Lente.vst3" "$env:VST\Davis\Old tape.vst3"; Copy-Item $old "$user\Renamed.vst3" -Recurse; Copy-Item $old 'C:\Program Files (x86)\Common Files\VST3\Lente.vst3' -Recurse
+          Copy-Item C:\Windows\System32\winhttp.dll "$env:VST\Lente other.vst3" # not Lente, whatever it is called
+          'a' | Set-Content "$docs\Davis\Lente\mine.vstpreset"; 'b' | Set-Content "$docs\Davis\Lente\sub\deep.vstpreset"; 'old' | Set-Content "$docs\Davis\Lente\same.vstpreset"; 'new' | Set-Content "$docs\internetadraugi\Lente\same.vstpreset"; 'o' | Set-Content "$docs\Davis\Other\other.vstpreset"
+          reg add 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lente' /v DisplayName /d 'Lente 1.0' /reg:32 /f
+      - name: Nothing changes while an old copy is in use
+        run: |
+          $h = Start-Process w/hosttest.exe "`"$env:VST\Davis\Old tape.vst3`" window 15" -PassThru -WindowStyle Minimized; Start-Sleep 5
+          $i = Start-Process (Get-Item 'w/Lente * Setup.exe').FullName /S -Wait -PassThru; "exit code $($i.ExitCode)"; $busy = !$h.HasExited; Stop-Process $h -ErrorAction SilentlyContinue; Start-Sleep 1
+          $v = (Get-Item "$env:VST\Lente.vst3\Contents\x86_64-win\Lente.vst3").VersionInfo.FileVersion; if (!$busy -or $i.ExitCode -ne 2 -or $v -ne '2.3.0' -or !(Test-Path "$env:VST\Davis\Old tape.vst3")) { "FAIL busy $busy, now $v"; exit 1 }; 'ok   still 2.3.0'
       - name: Update to the new version
         if: ${{ !cancelled() }}
         run: |
-          Start-Process (Get-Item 'w/Lente * Setup.exe').FullName /S -Wait; $want = (Select-String '"(.*)"' src/Version.h).Matches[0].Groups[1].Value
-          $f = @(Get-ChildItem 'C:\Program Files','C:\Program Files (x86)',$env:LOCALAPPDATA -Recurse -Filter 'Lente*.vst3' -File -ErrorAction SilentlyContinue); $f.FullName
-          $u = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like 'Lente*'); $u | Format-List DisplayName,DisplayVersion
+          $i = Start-Process (Get-Item 'w/Lente * Setup.exe').FullName /S -Wait -PassThru; "exit code $($i.ExitCode)"; $want = (Select-String '"(.*)"' src/Version.h).Matches[0].Groups[1].Value
+          $f = @(Get-ChildItem 'C:\Program Files\Common Files\VST3','C:\Program Files (x86)\Common Files\VST3',"$env:LOCALAPPDATA\Programs\Common\VST3" -Recurse -Filter '*.vst3' -File); $f.FullName
+          $u = @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -like 'Lente*'); $u | Format-List DisplayName,DisplayVersion,Publisher
+          if (!(Test-Path "$env:VST\Lente other.vst3")) { 'FAIL another plug-in is gone'; exit 1 }; $f = @($f | Where-Object Name -ne 'Lente other.vst3'); Remove-Item "$env:VST\Lente other.vst3"
           if ($f.Count -ne 1 -or $f[0].VersionInfo.FileVersion -ne $want -or $u.Count -ne 1 -or $u[0].DisplayVersion -ne $want) { 'FAIL there should be exactly one Lente'; exit 1 }; "ok   exactly one Lente, version $want"
+          $docs = [Environment]::GetFolderPath('MyDocuments') + '\VST3 Presets'; Get-ChildItem $docs -Recurse -File | ForEach-Object { "$($_.FullName): $(Get-Content $_)" }; $new = "$docs\internetadraugi\Lente"
+          if ((Get-Content "$new\mine.vstpreset") -ne 'a' -or (Get-Content "$new\sub\deep.vstpreset") -ne 'b' -or (Get-Content "$new\same.vstpreset") -ne 'new' -or (Get-Content "$docs\Davis\Lente\same.vstpreset") -ne 'old' -or (Get-Content "$docs\Davis\Other\other.vstpreset") -ne 'o') { 'FAIL presets'; exit 1 }; 'ok   all presets are there'
+      - name: The maker name, in the file that was installed
+        if: ${{ !cancelled() }}
+        run: w/hosttest.exe "$env:VST\Lente.vst3" names; if ($LASTEXITCODE) { exit 1 }; w/hosttest.exe "$env:VST\Lente.vst3" check r/230/state; exit $LASTEXITCODE
       - name: Lente's own checks
         if: ${{ !cancelled() }}
         run: w/hosttest.exe "$env:VST\Lente.vst3" check r/old.state; exit $LASTEXITCODE
@@ -74,14 +94,21 @@ jobs:
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() }}
         run: |
-          $env:LENTE_DIR = "$pwd\r" -replace '\\','/'; $env:LENTE_MODE = 'open'; $env:LENTE_FX = 'VST3:Lente'
-          $p = Start-Process 'C:\Program Files\REAPER (x64)\reaper.exe' '-nosplash' -PassThru
-          . ./tools/windows.ps1; foreach ($i in 1..60) { Start-Sleep 1; [W]::No($p.Id); if ((Test-Path r/open.txt) -and (Select-String 'done|FAIL' r/open.txt)) { break } }; Start-Sleep 5; pwsh tools/screen.ps1 r/reaper.png; pwsh tools/windows.ps1 $p.Id | Select-Object -First 40
-          Stop-Process $p; Get-Content r/open.txt; if (!(Select-String '^done' r/open.txt) -or (Select-String FAIL r/open.txt)) { exit 1 }
+          ./tools/reaper.ps1 open r; if ($LASTEXITCODE) { exit 1 }
           python tools/wav.py same r/make.wav r/open.wav; exit $LASTEXITCODE
+      - name: Open the 2.3.0 project in REAPER
+        if: ${{ !cancelled() }}
+        run: |
+          ./tools/reaper.ps1 open r/230; if ($LASTEXITCODE) { exit 1 }
+          python tools/wav.py same r/230/make.wav r/230/open.wav; exit $LASTEXITCODE
       - name: Uninstall
         if: ${{ !cancelled() }}
         run: Start-Process 'C:\Program Files\Lente\Uninstall.exe' /S -Wait; Start-Sleep 4; if (Test-Path "$env:VST\Lente.vst3") { 'FAIL still there'; exit 1 }; 'ok   gone'
+      - name: Install where somebody copied an old Lente in by hand, as one file
+        if: ${{ !cancelled() }}
+        run: |
+          Copy-Item (Get-ChildItem last -Recurse -Filter Lente.vst3 -File).FullName "$env:VST\Lente.vst3"; if (!(Test-Path "$env:VST\Lente.vst3" -PathType Leaf)) { exit 1 }
+          Start-Process (Get-Item 'w/Lente * Setup.exe').FullName /S -Wait; w/hosttest.exe "$env:VST\Lente.vst3\Contents\x86_64-win\Lente.vst3" names; exit $LASTEXITCODE
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
@@ -108,9 +135,19 @@ jobs:
         with: { name: linux }
       - name: Install, and install again over it
         run: |
-          mkdir r; tar -xf linux.tar.gz; tar -xf linux/Lente-*-Linux.tar.gz; Lente-*-Linux/install.sh; touch ~/.vst3/Lente.vst3/old; Lente-*-Linux/install.sh; find ~/.vst3
+          mkdir -p r/230 last; tar -xf linux.tar.gz; tar -xf linux/Lente-*-Linux.tar.gz; Lente-*-Linux/install.sh; touch ~/.vst3/Lente.vst3/old; Lente-*-Linux/install.sh; find ~/.vst3
           test ! -e ~/.vst3/Lente.vst3/old; test "$(find ~/.vst3 -name 'Lente*.so' | wc -l)" -eq 1; echo "ok   exactly one Lente"
           sudo apt-get update -qq; sudo apt-get install -y -qq xvfb x11-apps imagemagick libgtk-3-0 libasound2-dev libcurl4 > /dev/null; (Xvfb :9 -screen 0 1400x1000x24 > /dev/null 2>&1 &); sleep 2
+      - name: Update 2.3.0, with more old copies, presets and another plug-in around
+        run: |
+          curl -sfL "$LAST/Lente-Linux.tar.gz" | tar -xz -C last; rm -r ~/.vst3; last/*/install.sh; linux/hosttest ~/.vst3/Lente.vst3 save r/230/state; p=~/.vst3/presets
+          mkdir -p ~/.vst3/Davis $p/Davis/Lente/sub $p/Davis/Other $p/internetadraugi/Lente "$HOME/.vst3/Lente other.vst3/Contents/x86_64-linux"; sudo mkdir -p /usr/lib/vst3 /usr/local/lib/vst3
+          cp -r last/*/Lente.vst3 ~/".vst3/Davis/Old tape.vst3"; sudo cp -r last/*/Lente.vst3 /usr/lib/vst3/; sudo cp last/*/Lente.vst3/Contents/x86_64-linux/Lente.so /usr/local/lib/vst3/renamed.so; cp /lib/x86_64-linux-gnu/libz.so.1 "$HOME/.vst3/Lente other.vst3/Contents/x86_64-linux/Lente other.so"
+          echo a > $p/Davis/Lente/mine.vstpreset; echo b > $p/Davis/Lente/sub/deep.vstpreset; echo old > $p/Davis/Lente/same.vstpreset; echo new > $p/internetadraugi/Lente/same.vstpreset; echo o > $p/Davis/Other/other.vstpreset
+          Lente-*-Linux/install.sh; find ~/.vst3 /usr/lib/vst3 /usr/local/lib/vst3 -type f
+          rm "$HOME/.vst3/Lente other.vst3/Contents/x86_64-linux/Lente other.so"; test "$(find ~/.vst3 /usr/lib/vst3 /usr/local/lib/vst3 -name '*.so')" = ~/.vst3/Lente.vst3/Contents/x86_64-linux/Lente.so; echo "ok   exactly one Lente, and the other plug-in was left alone"
+          test "$(cat $p/internetadraugi/Lente/{mine,sub/deep,same}.vstpreset $p/Davis/{Lente/same,Other/other}.vstpreset | xargs)" = "a b new old o"; echo "ok   all presets are there"
+          linux/hosttest ~/.vst3/Lente.vst3 names; linux/hosttest ~/.vst3/Lente.vst3 check r/230/state
       - name: Lente's own checks
         run: |
           python3 -c "import struct; open('old.state', 'wb').write(struct.pack('<II14fII', 0x4C4E5431, 14, 14.6, 61, 1, 61, 2.5, 61, 61, 61, 61, 61, 61, 61, -2, 0, 0, 3))"
@@ -129,12 +166,14 @@ jobs:
         run: |
           p=$(curl -sfL https://www.reaper.fm/download.php | grep -oE 'files/[0-9.x]+/reaper[0-9]+_linux_x86_64\.tar\.xz' | head -1); curl -sfLo reaper.tar.xz "https://www.reaper.fm/$p"; tar -xf reaper.tar.xz
           mkdir -p ~/.config/REAPER/Scripts; cp tools/reaper.lua ~/.config/REAPER/Scripts/__startup.lua; printf '[REAPER]\nverchk=0\n' > ~/.config/REAPER/reaper.ini; python3 tools/wav.py make r/in.wav
-          for m in make open; do
-            LENTE_DIR=$PWD/r LENTE_MODE=$m LENTE_FX=VST3:Lente reaper_linux_x86_64/REAPER/reaper -nosplash > r/reaper-$m.log 2>&1 & p=$!
-            for i in $(seq 60); do sleep 1; grep -qE '^done|FAIL' r/$m.txt 2>/dev/null && break; done; sleep 5; import -window root r/reaper-$m.png; kill -9 $p; cat r/$m.txt; tail -5 r/reaper-$m.log; grep -q '^done' r/$m.txt; ! grep -q FAIL r/$m.txt
-          done
+          reaper() { # make or open, folder
+            LENTE_DIR=$PWD/$2 LENTE_MODE=$1 LENTE_FX=VST3:Lente reaper_linux_x86_64/REAPER/reaper -nosplash > $2/reaper-$1.log 2>&1 & p=$!
+            for i in $(seq 60); do sleep 1; grep -qE '^done|FAIL' $2/$1.txt 2>/dev/null && break; done; sleep 5; import -window root $2/reaper-$1.png; kill -9 $p; cat $2/$1.txt; tail -5 $2/reaper-$1.log; grep -q '^done' $2/$1.txt && ! grep -q FAIL $2/$1.txt
+          }
+          reaper make r; reaper open r
           n=$(convert r/reaper-open.png -fill black +opaque '#ffbe2e' -fill white -opaque '#ffbe2e' -format '%[fx:int(mean*w*h)]' info:); test "$n" -gt 100000 && echo "ok   REAPER shows the window: $n yellow pixels" || { echo "FAIL no window in REAPER: $n yellow pixels"; exit 1; }
           python3 tools/wav.py same r/make.wav r/open.wav
+          cp r/in.wav r/230/; last/*/install.sh; reaper make r/230; Lente-*-Linux/install.sh; reaper open r/230; python3 tools/wav.py same r/230/make.wav r/230/open.wav; echo "ok   the 2.3.0 project opens the same"
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "results-${{ matrix.os }}", path: r }
@@ -142,7 +181,7 @@ jobs:
   mac:
     strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     env: { AU: Library/Audio/Plug-Ins/Components/Lente.component, V3: Library/Audio/Plug-Ins/VST3/Lente.vst3 }
     steps:
       - uses: actions/checkout@v4
@@ -158,19 +197,42 @@ jobs:
           yes | PAGER=cat hdiutil attach reaper.dmg -nobrowse -mountpoint /tmp/reaper > /dev/null; cp -R /tmp/reaper/REAPER.app /Applications/; mkdir -p ~/"Library/Application Support/REAPER/Scripts"; cp tools/reaper.lua ~/"Library/Application Support/REAPER/Scripts/__startup.lua" # REAPER runs this by itself when it starts
           printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini"; python3 tools/wav.py make r/in.wav
           cat > reaper.sh <<'S'
-          export LENTE_DIR=$PWD/r LENTE_MODE=$1 LENTE_FX=${2:-AU:Lente}; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash > /dev/null 2>&1 & p=$!
-          for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' r/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x r/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; if ! grep -q done r/$1.txt 2>/dev/null; then osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose (count of windows) > 0)' || true; sample $p 1 -mayDie 2>/dev/null | grep -A40 'Thread_.*main' | cut -c1-150 | head -45; fi; kill -9 $p; cat r/$1.txt; grep -q '^done' r/$1.txt && ! grep -q FAIL r/$1.txt
+          R=${R:-r}; printf '[REAPER]\nverchk=0\n' > ~/"Library/Application Support/REAPER/reaper.ini" # forget the last project, which it would open again
+          export LENTE_DIR=$PWD/$R LENTE_MODE=$1 LENTE_FX=${2:-AU:Lente}; /Applications/REAPER.app/Contents/MacOS/REAPER -nosplash > /dev/null 2>&1 & p=$!
+          for i in $(seq 60); do sleep 1; osascript -e 'tell application "System Events" to tell process "REAPER" to repeat with w in windows' -e 'if exists button "No" of w then click button "No" of w' -e 'end repeat' 2>&1 | grep -v 'Invalid index' | head -2; grep -qE 'done|FAIL' $R/$1.txt 2>/dev/null && break; done; sleep 5; screencapture -x $R/reaper-$1.png || true; osascript -e 'tell application "System Events" to get {name, name of buttons, value of static texts} of windows of process "REAPER"' || true; if ! grep -q done $R/$1.txt 2>/dev/null; then osascript -e 'tell application "System Events" to get {name, name of windows} of (processes whose (count of windows) > 0)' || true; sample $p 1 -mayDie 2>/dev/null | grep -A40 'Thread_.*main' | cut -c1-150 | head -45; fi; kill -9 $p; cat $R/$1.txt; grep -q '^done' $R/$1.txt && ! grep -q FAIL $R/$1.txt
           S
       - name: Make a REAPER project with 2.0.0
         if: matrix.os == 'macos-15'
         run: bash reaper.sh make
+      - name: Install 2.3.0, save settings and make REAPER projects with it
+        run: |
+          curl -sfLo last.pkg "$LAST/Lente-Mac.pkg"; installer -pkg last.pkg -target CurrentUserHomeDirectory; sleep 5; mkdir -p r/230/au r/230/vst3; cp r/in.wav r/230/au/ || true; cp r/in.wav r/230/vst3/ || true
+          build/mac/hosttest3 ~/"$V3" names Davis | head -1; build/mac/hosttest3 ~/"$V3" save r/230/state
+          if [ ${{ matrix.os }} = macos-15 ]; then R=r/230/au bash reaper.sh make; R=r/230/vst3 bash reaper.sh make VST3:Lente; fi
+      - name: Put more old copies, presets and another plug-in around
+        run: |
+          ls -ld /Library/Audio/Plug-Ins/*; H=~/Library/Audio/Plug-Ins; A=/Library/Audio/Plug-Ins; P=~/Library/Audio/Presets; sudo mkdir -p $A/Components $A/VST3; sudo chown "$USER" $A/Components $A/VST3 # first without a password, as on Macs where these folders are open
+          mkdir -p $H/Components/Dāvis $H/VST3/Davis; cp -R ~/"$AU" "$H/Components/Dāvis/Old tape.component"; cp -R ~/"$AU" $A/Components/; cp -R ~/"$V3" "$H/VST3/Davis/Old tape.vst3"; cp -R ~/"$V3" $A/VST3/
+          cp -R ~/"$V3" "$H/VST3/Lente other.vst3"; plutil -replace CFBundleIdentifier -string com.example.other "$H/VST3/Lente other.vst3/Contents/Info.plist"
+          mkdir -p $P/{Dāvis,Davis}/Lente/sub $P/Dāvis/Other $P/internetadraugi/Lente; echo a > $P/Dāvis/Lente/mine.aupreset; echo b > $P/Davis/Lente/sub/deep.vstpreset; echo old > $P/Dāvis/Lente/same.aupreset; echo new > $P/internetadraugi/Lente/same.aupreset; echo o > $P/Dāvis/Other/other.aupreset
       - name: Update to the new version
         if: ${{ !cancelled() }}
         run: |
           V=$(sed -n 's/.*"\(.*\)"/\1/p' src/Version.h); installer -pkg build/mac/Lente-$V.pkg -target CurrentUserHomeDirectory; sleep 5
-          find ~/Library/Audio /Library/Audio -iname 'lente*' -maxdepth 4; test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = "$V"; echo "ok   exactly one Lente, version $V"
+          find ~/Library/Audio /Library/Audio -maxdepth 5 \( -name '*.component' -o -name '*.vst3' \); test -e ~/"Library/Audio/Plug-Ins/VST3/Lente other.vst3"; rm -r ~/"Library/Audio/Plug-Ins/VST3/Lente other.vst3"; test -z "$(find ~/Library/Audio /Library/Audio -iname '*old tape*')"
+          P=~/Library/Audio/Presets; test "$(cat $P/internetadraugi/Lente/{mine.aupreset,sub/deep.vstpreset,same.aupreset} $P/Dāvis/{Lente/same,Other/other}.aupreset | xargs)" = "a b new old o"; test ! -e $P/Davis; echo "ok   all presets are there"
+          test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.component' | wc -l)" -eq 1; test "$(defaults read "$HOME/$AU/Contents/Info" CFBundleShortVersionString)" = "$V"; echo "ok   exactly one Lente, version $V"
           test "$(find ~/Library/Audio /Library/Audio -iname 'lente*.vst3' | wc -l)" -eq 1; test "$(defaults read "$HOME/$V3/Contents/Info" CFBundleShortVersionString)" = "$V"; codesign --verify --strict ~/"$V3"; echo "ok   and exactly one VST3"
           auval -a 2>/dev/null | grep Lent; test "$(auval -a 2>/dev/null | grep -c Lent)" -eq 1
+      - name: The maker name, in the files that were installed
+        if: ${{ !cancelled() }}
+        run: auval -a 2>/dev/null | grep 'aufx Lent Dvis.*internetadraugi. Lente'; build/mac/hosttest3 ~/"$V3" names; build/mac/hosttest3 ~/"$V3" check r/230/state
+      - name: Remove an old copy that needs an administrator # the question for a password itself cannot be tried here
+        if: ${{ !cancelled() }}
+        run: |
+          A=/Library/Audio/Plug-Ins; sudo chown root:wheel $A/Components $A/VST3; sudo chmod 755 $A/Components $A/VST3; sudo cp -R ~/"$AU" "$A/Components/Somebody's Lente.component"; sudo cp -R ~/"$V3" $A/VST3/Lente.vst3
+          ! LENTE_NO_QUESTIONS=1 pkg/scripts/tidy ~/Library/Audio/Plug-Ins; test -e $A/VST3/Lente.vst3; echo "ok   it notices that copies are left"
+          sudo perl -e 'alarm 60; exec @ARGV' osascript pkg/scripts/ask.applescript "$A/Components/Somebody's Lente.component" $A/VST3/Lente.vst3; test -z "$(ls $A/Components $A/VST3 | grep Lente)"; test -e ~/"$AU"; test -e ~/"$V3"; pkg/scripts/tidy ~/Library/Audio/Plug-Ins; echo "ok   both are gone"
       - name: Apple's validator
         if: ${{ !cancelled() }}
         run: auval -strict -v aufx Lent Dvis > r/auval.txt 2>&1; e=$?; tail -12 r/auval.txt; exit $e
@@ -185,6 +247,11 @@ jobs:
       - name: Open the 2.0.0 project in REAPER
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}
         run: bash reaper.sh open && for w in make2 open; do python3 tools/wav.py same r/make.wav r/$w.wav || true; done; python3 tools/wav.py same r/make-steady.wav r/open-steady.wav # REAPER on the Mac starts the random wobble differently each time, also with 2.0.0 itself (make2), so this compares without it
+      - name: Open the 2.3.0 projects in REAPER
+        if: ${{ !cancelled() && matrix.os == 'macos-15' }}
+        run: |
+          R=r/230/au bash reaper.sh open; python3 tools/wav.py same r/230/au/make-steady.wav r/230/au/open-steady.wav
+          R=r/230/vst3 bash reaper.sh open VST3:Lente; python3 tools/wav.py same r/230/vst3/make-steady.wav r/230/vst3/open-steady.wav 1; grep 'loaded as' r/230/*/open.txt
       - name: The VST3 in REAPER, make a project and open it again
         # Without the random wobble, as above. REAPER hands a VST3 the turned knobs a moment into the render, so the first second still holds some of the old wobble and is left out
         if: ${{ !cancelled() && matrix.os == 'macos-15' }}

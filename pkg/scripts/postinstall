@@ -1,4 +1,6 @@
 #!/bin/sh
+# $2 is the folder the Audio Unit went to: .../Library/Audio/Plug-Ins/Components
+"$(dirname "$0")/tidy" "$(dirname "$2")"
 # Ask macOS to notice the new Audio Unit without a restart.
 killall -9 AudioComponentRegistrar >/dev/null 2>&1
 exit 0
