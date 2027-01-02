@@ -32,11 +32,11 @@ These links always give you the newest version. [All releases](../../releases) s
 
 The Mac and Windows installers are not signed, so your computer will warn you the first time.
 
-- **Mac:** close your music app and open the `.pkg`. If macOS blocks it, go to System Settings > Privacy & Security and choose Open Anyway. In Logic, Lente is then under Audio FX > Audio Units > Dāvis.
+- **Mac:** close your music app and open the `.pkg`. If macOS blocks it, go to System Settings > Privacy & Security and choose Open Anyway. In Logic, Lente is then under Audio FX > Audio Units > internetadraugi.
 - **Windows:** close your music app, unzip, and open the `.exe`. If Windows says it protected your PC, choose More info, then Run anyway. Lente is then under Distortion.
 - **Linux:** close your music app and unpack the download. In a terminal in that folder, run `./install.sh`. It puts Lente in `~/.vst3` and needs no administrator rights. `./install.sh remove` takes it out again.
 
-Updating? Install over the old version. The new one takes its place, and your projects open with the same settings and the same sound.
+Updating? Install over the old version. The new one takes its place, and your projects open with the same settings and the same sound. The installer also removes older copies of Lente from the other plug-in folders, and nothing else. Since 2.3.1 music apps list Lente under internetadraugi; before, that was Dāvis or Davis.
 
 From version 2.2 on, Lente tells you when a newer version is out: a line under the name, with a link to this page. For that it reads the version number from GitHub, at most once a day and only when you open its window. It sends nothing about you or your music. Click the name to turn this off.
 
@@ -46,7 +46,7 @@ Lente adds about 18 ms of delay, because the pitch wobble needs room to move. Mu
 
 ## What has been tested
 
-Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, and on Ubuntu 22.04 and 24.04, [by GitHub](../../actions). On Windows and Mac, each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). On Linux, which 2.0.0 did not have, it makes a REAPER project and opens it again. The Mac VST3 is new in 2.3, so there too it makes a REAPER project and opens it again. It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
+Every change is built and tried on Windows Server 2022 and 2025 and on Macs with Apple silicon and Intel, and on Ubuntu 22.04 and 24.04, [by GitHub](../../actions). Each run also updates 2.3.0, with more old copies of Lente in other folders, and checks that one is left, with its settings. On Windows and Mac, each run updates 2.0.0 to the new version, checks that the sound has not changed, and opens a REAPER project made with 2.0.0 (except on the Intel Mac). On Linux, which 2.0.0 did not have, it makes a REAPER project and opens it again. The Mac VST3 is new in 2.3, so there too it makes a REAPER project and opens it again. It also runs Steinberg's VST3 validator, Apple's `auval` and pluginval at its strictest level.
 
 The other music apps in the table load the same formats but are not part of these tests. If Lente misbehaves in yours, please [open an issue](../../issues).
 

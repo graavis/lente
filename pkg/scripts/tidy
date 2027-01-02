@@ -1,0 +1,29 @@
+#!/bin/sh
+# Leaves one Lente of each format: tidy <Plug-Ins folder that the new one is in>
+# Removes other copies, known by their bundle identifier and not by their file name, and moves presets that music apps saved under the old maker name.
+mine=${1:?}
+copies() { # folder: the Lentes in it, other than the new ones
+  for kind in Components VST3; do [ -d "$1/$kind" ] && find "$1/$kind/" -maxdepth 4 -type d \( -name '*.component' -o -name '*.vst3' \) -prune -print; done | sed 's|//*|/|g' | while IFS= read -r b; do
+    case $b in "$mine/Components/Lente.component" | "$mine/VST3/Lente.vst3") continue;; esac
+    case $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$b/Contents/Info.plist" 2>/dev/null) in lv.davis.lente | lv.davis.lente.vst3) printf '%s\n' "$b";; esac
+  done
+}
+for where in "$mine" /Library/Audio/Plug-Ins; do copies "$where" | while IFS= read -r b; do rm -rf "${b:?}" 2>/dev/null; [ -e "$b" ] || echo "Removed $b"; done; done
+
+left=$(copies /Library/Audio/Plug-Ins)
+if [ -n "$left" ] && [ -z "$LENTE_NO_QUESTIONS" ]; then # these belong to the whole Mac, so ask for an administrator's password, and only now
+  printf '%s\n' "$left" | tr '\n' '\0' | xargs -0 /usr/bin/osascript "$(dirname "$0")/ask.applescript"
+fi
+
+move() { # from, to. Never replaces a preset that is already there.
+  mkdir -p "$2"; for f in "$1"/* "$1"/.[!.]*; do
+    [ -e "$f" ] || continue; t=$2/${f##*/}
+    if [ -d "$f" ] && [ ! -L "$f" ] && [ -d "$t" ]; then (move "$f" "$t"); elif [ ! -e "$t" ]; then mv "$f" "$t"; fi
+  done; rmdir "${1:?}" 2>/dev/null
+}
+p=$(dirname "$mine")/Presets
+for maker in Davis Dāvis; do
+  [ -d "$p/$maker/Lente" ] || continue
+  move "$p/$maker/Lente" "$p/internetadraugi/Lente"; rmdir "${p:?}/${maker:?}" 2>/dev/null; echo "Presets are now in $p/internetadraugi/Lente"
+done
+[ -z "$(copies "$mine"; copies /Library/Audio/Plug-Ins)" ]

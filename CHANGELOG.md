@@ -2,6 +2,14 @@
 
 The notes of each release come from here.
 
+## 2.3.1
+
+- Music apps now list Lente under internetadraugi, its new maker name, instead of Dāvis or Davis.
+- The installer now also removes older copies of Lente from the other plug-in folders, so that only the new one is left. Other plug-ins are not touched.
+- Presets that your music app saved in its Dāvis or Davis folder for Lente move to the internetadraugi folder.
+
+Nothing is new in the sound or the window, and projects made with earlier versions open with the same settings. To update, install over the old version.
+
 ## 2.3.0
 
 - New for Mac: a VST3, next to the Audio Unit, so Lente now also loads in Cubase, Bitwig Studio and other music apps that need VST3. One installer puts both in place.
