@@ -1,5 +1,6 @@
 // Test host: loads the plug-in the way a music app does.
 //   hosttest <Lente.vst3> check [saved settings]     parameters, sound, bypass, automation, saved state
+//   hosttest <Lente.vst3> names                     the maker name in every field, straight from the file
 //   hosttest <Lente.vst3> save <file>                saves settings, for another version to open with check
 //   hosttest <Lente.vst3> window <seconds>           opens the window, plays through it and works the mouse
 #include "../src/LenteEngine.h"
@@ -54,6 +55,16 @@ struct Rig {
     bool restore(std::string s) { MemoryStream m(s.data(), TSize(s.size())); return comp->setState(&m) == kResultOk; }
 };
 
+static int names(const char* path, const std::string& want) {
+    std::string err; auto module = VST3::Hosting::Module::create(path, err); if (!module) { printf("FAIL load: %s\n", err.c_str()); return 1; }
+    auto f = module->getFactory().get(); FUnknownPtr<IPluginFactory2> f2(f); FUnknownPtr<IPluginFactory3> f3(f);
+    auto show = [&](const char* field, auto* s, size_t size) { std::string t, codes; for (size_t i = 0; i < size && s[i]; ++i) { const unsigned c = unsigned(s[i]) & (sizeof *s == 1 ? 0xFF : 0xFFFF); char h[8]; snprintf(h, sizeof h, " %02X", c); codes += h; t += c < 128 ? char(c) : '?'; } printf("     %s: %s (%s )\n", field, t.c_str(), codes.c_str()); expect(t == want, field); };
+    PFactoryInfo i; f->getFactoryInfo(&i); show("maker of the file", i.vendor, 64); expect(f2 && f3 && f->countClasses() == 1, "one plug-in in it");
+    PClassInfo2 a; if (f2 && f2->getClassInfo2(0, &a) == kResultOk) show("maker of the plug-in", a.vendor, 64); else expect(false, "class info 2");
+    PClassInfoW w; if (f3 && f3->getClassInfoUnicode(0, &w) == kResultOk) show("maker of the plug-in, Unicode", w.vendor, 64); else expect(false, "Unicode class info");
+    return failures;
+}
+
 static int check(Rig& g, const char* oldState) {
     using namespace lente;
     expect(g.ctl->getParameterCount() == kNumParams + 1, "18 controls and bypass");
@@ -67,14 +78,14 @@ static int check(Rig& g, const char* oldState) {
     { const std::string before = g.state(); g.bpm = 60; g.param(P_STOPLEN, toNorm(P_STOPLEN, 3)); g.param(P_WOWSYNC, 1); g.block(); String128 n; g.ctl->setParamNormalized(P_WOWSYNC, 1); g.ctl->getParamStringByValue(P_WOWRATE, toNorm(P_WOWRATE, .437), n); expect(StringConvert::convert(n) == "1 bar", "with Sync on, Wow Rate reads in notes");
         g.param(P_STOP, 1); for (int i = 0; i < 281; ++i) loud = g.block(); const double late = loud; for (int i = 0; i < 188; ++i) loud = g.block(); expect(late > .005 && loud < 1e-5, "a tape stop of 1 bar at 60 BPM takes 4 seconds"); g.param(P_STOP, 0); g.bpm = 0; g.block(); expect(g.restore(before), "back to before"); for (int i = 0; i < 300; ++i) g.block(); }
     const std::string a = g.state(); g.param(P_WOW, .9); g.param(P_SPEED, 0); g.block(); expect(g.state() != a, "a change is saved"); expect(g.restore(a) && g.state() == a, "saved state comes back exactly"); expect(!g.restore("something else entirely") && g.state() == a, "a foreign state changes nothing");
-    if (oldState) { std::ifstream f(oldState, std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); expect(s.size() == 72 && g.restore(s), "opens settings saved by an older version"); { const std::string t = g.state(); bool kept = t.size() == 88 && !t.compare(8, 56, s, 8, 56) && !t.compare(80, 8, s, 64, 8); for (int i = 14; i < kNumParams; ++i) { float x; std::memcpy(&x, t.data() + 8 + 4 * i, 4); if (x != kParams[i].def) kept = false; } expect(kept, "keeps them, with the new controls at rest"); }
+    if (oldState) { std::ifstream f(oldState, std::ios::binary); std::string s((std::istreambuf_iterator<char>(f)), {}); expect((s.size() == 72 || s.size() == 88) && g.restore(s), "opens settings saved by an older version"); if (s.size() == 88) expect(g.state() == s, "and has exactly the same ones"); else { const std::string t = g.state(); bool kept = t.size() == 88 && !t.compare(8, 56, s, 8, 56) && !t.compare(80, 8, s, 64, 8); for (int i = 14; i < kNumParams; ++i) { float x; std::memcpy(&x, t.data() + 8 + 4 * i, 4); if (x != kParams[i].def) kept = false; } expect(kept, "keeps them, with the new controls at rest"); }
         const float* v = reinterpret_cast<const float*>(s.data()) + 2; bool same = true; for (int i = 0; i < 14; ++i) if (std::fabs(g.get(ParamID(i)) - v[i]) > 1e-3) same = false; expect(same, "every control shows its old value"); }
     g.active(false); g.active(true); g.block(); g.active(false); printf(failures ? "%d FAILED\n" : "all checks passed\n", failures); return failures;
 }
 
 static int save(Rig& g, const char* file) {
     g.active(true); for (int i = 0; i < lente::kNumParams; ++i) g.param(ParamID(i), i == lente::P_STOP ? 0 : .61); g.block(); const std::string s = g.state(); g.active(false);
-    std::ofstream(file, std::ios::binary).write(s.data(), std::streamsize(s.size())); return s.size() == 72 ? 0 : 1;
+    std::ofstream(file, std::ios::binary).write(s.data(), std::streamsize(s.size())); return s.size() == 72 || s.size() == 88 ? 0 : 1;
 }
 
 static int window(Rig& g, double seconds) {
@@ -102,6 +113,7 @@ static int window(Rig& g, double seconds) {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0); if (argc < 3) return 2;
+    if (std::string(argv[2]) == "names") return names(argv[1], argc > 3 ? argv[3] : "internetdraugi");
     HostApplication app; PluginContextFactory::instance().setPluginContext(&app); int result = 1;
     { Rig g; if (!g.load(argv[1])) { printf("FAIL could not start the plug-in\n"); return 1; } result = std::string(argv[2]) == "save" && argc > 3 ? save(g, argv[3]) : std::string(argv[2]) == "check" ? check(g, argc > 3 ? argv[3] : nullptr) : window(g, argc > 3 ? atof(argv[3]) : 5); }
     printf("closed cleanly\n"); return result;

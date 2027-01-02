@@ -6,6 +6,7 @@ PRODUCTVERSION LENTE_NUMBERS
 FILETYPE VFT_DLL
 BEGIN
   BLOCK "StringFileInfo" BEGIN BLOCK "040904b0" BEGIN
+    VALUE "CompanyName", "internetdraugi"
     VALUE "ProductName", "Lente"
     VALUE "FileDescription", "Lente, tape saturation, wow and flutter"
     VALUE "FileVersion", LENTE_VERSION

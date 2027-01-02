@@ -1,0 +1,25 @@
+# Runs when somebody presses Publish on a draft release that release.yml prepared.
+# Lente on people's computers reads src/Version.h on main and tells them when that number goes up, so main moves last, once everyone can download the installers.
+name: Released
+on: { release: { types: [published] } }
+permissions: { contents: write }
+concurrency: { group: released }
+jobs:
+  notice:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-24.04
+    env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.event.release.tag_name }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - name: Can everyone download it?
+        run: |
+          test "$(git show "refs/tags/$TAG:src/Version.h" | sed -n 's/.*LENTE_VERSION "\(.*\)"/v\1/p')" = "$TAG" || { echo "::error::src/Version.h in $TAG has another number"; exit 1; }
+          mkdir got; for f in Lente-Mac.pkg Lente-Windows.zip Lente-Linux.tar.gz; do
+            for i in $(seq 12); do curl -sfLo got/$f "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$f" && gh release download "$TAG" -p $f -O - | cmp - got/$f && continue 2; sleep 10; done
+            echo "::error::$f cannot be downloaded"; exit 1
+          done; echo "ok   all three installers"
+      - name: Move main, which turns on the notice in Lente
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git merge --no-edit "refs/tags/$TAG"; git push origin HEAD:main

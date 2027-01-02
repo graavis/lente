@@ -77,11 +77,31 @@ FunctionEnd
 !insertmacro MoveAside "un."
 
 Section
-  Call MoveAside
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\tidy.exe" "${TIDY}"
+  check:
+  nsExec::ExecToLog '"$PLUGINSDIR\tidy.exe" check "$Target"'
+  Pop $0
+  ${If} $0 == 2
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Another copy of Lente is in use. Close your music app, then try again." /SD IDCANCEL IDRETRY check
+    StrCpy $Failed 1
+  ${Else}
+    Call MoveAside
+  ${EndIf}
   ${If} $Failed == 1
     SetErrorLevel 2
     Abort "Nothing was changed."
   ${EndIf}
+  ; Copies elsewhere, such as in a user's own VST3 folder, or a loose Lente.vst3 file where the folder goes now.
+  nsExec::ExecToLog '"$PLUGINSDIR\tidy.exe" run "$Target"'
+  Pop $0
+  ${If} $0 != 0
+    MessageBox MB_ICONEXCLAMATION "An older copy of Lente could not be removed. Your music app may open that one instead. Restart the computer and run this installer again." /SD IDOK
+  ${EndIf}
+  ; An entry that an older installer may have left where Windows keeps those of 32-bit programs
+  SetRegView 32
+  DeleteRegKey HKLM "${KEY}"
+  SetRegView 64
   ClearErrors
   SetOutPath "$Target"
   File /r "${BUNDLE}/Contents"
@@ -94,6 +114,7 @@ Section
     Abort "Some files could not be written."
   ${EndIf}
   WriteRegStr HKLM "${KEY}" "DisplayName" "Lente"
+  WriteRegStr HKLM "${KEY}" "Publisher" "internetdraugi"
   WriteRegStr HKLM "${KEY}" "DisplayVersion" "${VER}"
   WriteRegStr HKLM "${KEY}" "DisplayIcon" "$PROGRAMFILES64\Lente\lente.ico"
   WriteRegStr HKLM "${KEY}" "UninstallString" '"$PROGRAMFILES64\Lente\Uninstall.exe"'
